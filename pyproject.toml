@@ -1,0 +1,11 @@
+[project]
+name = "rocket-league-ai"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "pytest>=9.2.0",
+    "rlbot>=1.68.0",
+    "rlgym>=2.0.1",
+    "rlgym-rocket-league[all]>=2.0.1",
+    "rlviser-py>=0.6.13",
+]
