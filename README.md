@@ -1,6 +1,6 @@
 # Rocket League AI
 
-Python 3.11 project for:
+Rocket League AI project for:
 
 - RLBot bots inside Rocket League.
 - RLGym Rocket League physics simulation.
