@@ -130,3 +130,24 @@ def test_the_command_line_reports_an_experiment_that_cannot_train(tmp_path, caps
 
     assert main(["--config", str(config)]) == 2
     assert "cannot be trained yet" in capsys.readouterr().err
+
+
+def test_the_environment_processes_printing_goes_to_stderr(tmp_path, capsys):
+    class ChattyEnvironments(FakeEnvironments):
+        def init_processes(self, *args, **kwargs):
+            print("Spawning processes...")
+            print("Initializing processes...")
+            return super().init_processes(*args, **kwargs)
+
+        def cleanup(self) -> None:
+            print("Cleaning up processes...")
+            super().cleanup()
+
+    envs = ChattyEnvironments(SPACES)
+    parts = open_run(config_for(write_networks(tmp_path)), runs_folder=str(tmp_path / "runs"), processes=1, envs=envs)
+    parts.close()
+
+    captured = capsys.readouterr()
+    assert captured.out == "", "a worker's stdout carries protocol lines and nothing else"
+    assert "Spawning processes" in captured.err
+    assert "Cleaning up processes" in captured.err

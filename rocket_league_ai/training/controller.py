@@ -28,7 +28,7 @@ class ControllerError(RuntimeError):
 
 
 @contextlib.contextmanager
-def _library_output_on_stderr() -> Iterator[None]:
+def library_output_on_stderr() -> Iterator[None]:
     """Send the library's own printing to stderr while it works.
 
     The library prints progress from its build, load and save calls. A training
@@ -43,7 +43,7 @@ def build_agent_controller(config: ExperimentConfig) -> Any:
     """The controller the backend drives, with his values inside it."""
     from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentController
 
-    with _library_output_on_stderr():
+    with library_output_on_stderr():
         return PPOAgentController(
             actor_critic_factory=build_actor_critic_factory(config),
             optimizers_factory=build_optimizers_factory(config),
@@ -84,7 +84,7 @@ def agent_controller_load_config(
 
 def load_agent_controller(controller: Any, derived_config: Any) -> None:
     """Load the controller, once its spaces are known and before the first round."""
-    with _library_output_on_stderr():
+    with library_output_on_stderr():
         controller.load(derived_config)
 
 
@@ -95,7 +95,7 @@ def save_agent_controller(controller: Any) -> None:
     with an empty library-side metrics history: the numbers a run reports are the
     ones it measured itself, kept in the app's own log.
     """
-    with _library_output_on_stderr():
+    with library_output_on_stderr():
         controller.save_checkpoint()
 
 

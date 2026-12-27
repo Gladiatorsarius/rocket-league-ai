@@ -251,17 +251,18 @@ def build_agent_controller_config(config: ExperimentConfig) -> Any:
     from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
     from rlgym_learn_algos.ppo.ppo_learner import PPOLearnerConfigModel
 
+    device = _torch().device(config.training.device)
     settings: dict[str, Any] = {
         "run_name": config.name,
         "timesteps_per_iteration": config.training.timesteps_per_iteration,
         "learner_config": PPOLearnerConfigModel(
-            device=config.training.device, **ppo.learner_parameters(config.training.ppo.overrides)
+            device=device, **ppo.learner_parameters(config.training.ppo.overrides)
         ),
         "experience_buffer_config": ExperienceBufferConfigModel(
             trajectory_processor_config=trajectory_processor_config(config),
             # The library defaults this to a GPU; the experiment says which device
             # the run has, and a machine without one must not be asked for it.
-            device=config.training.device,
+            device=device,
         ),
     }
     if config.training.seed is not None:

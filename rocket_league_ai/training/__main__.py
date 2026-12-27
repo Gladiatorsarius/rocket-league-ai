@@ -106,17 +106,19 @@ def main(argv: list[str] | None = None) -> int:
             environment_steps=lambda: parts.backend.environment_steps,
             iteration_offset=resumed_iteration(args.resume),
         )
-    trainer = Trainer(
-        parts.backend,
-        target_iterations=args.iterations,
-        save_checkpoint=writer,
-        save_every=save_every,
-    )
     try:
+        trainer = Trainer(
+            parts.backend,
+            target_iterations=args.iterations,
+            save_checkpoint=writer,
+            save_every=save_every,
+        )
         trainer.start()
         trainer.run()
     finally:
-        trainer.close()
+        # Whatever happened, the environment processes were started and only this
+        # closes them.
+        parts.close()
 
     if trainer.state is not TrainerState.COMPLETED:
         print(f"the run stopped {trainer.state}: {trainer.detail}", file=sys.stderr)

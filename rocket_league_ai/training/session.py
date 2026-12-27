@@ -22,6 +22,7 @@ from rocket_league_ai.training.backend import RLGymBackend
 from rocket_league_ai.training.controller import (
     agent_controller_load_config,
     build_agent_controller,
+    library_output_on_stderr,
     load_agent_controller,
 )
 
@@ -40,7 +41,8 @@ class RunParts:
     spaces: EnvironmentSpaces
 
     def close(self) -> None:
-        self.backend.close()
+        with library_output_on_stderr():
+            self.backend.close()
 
 
 def serde_types() -> Any:
@@ -164,12 +166,15 @@ def open_run(
         experiment, processes=processes, base=base, process=process
     )
 
-    spaces_data = interface.init_processes(
-        processes,
-        spawn_delay=process.launch_delay,
-        render=render,
-        render_delay=process.render_delay,
-    )
+    # The environment interface prints its progress as it starts and stops, and a
+    # worker's stdout carries protocol lines, so all of it goes to stderr.
+    with library_output_on_stderr():
+        spaces_data = interface.init_processes(
+            processes,
+            spawn_delay=process.launch_delay,
+            render=render,
+            render_delay=process.render_delay,
+        )
     try:
         spaces = spaces_from(spaces_data)
         controller = build_agent_controller(experiment)
@@ -187,7 +192,8 @@ def open_run(
     except BaseException:
         # The environment processes are already running; nothing else will close
         # them if the rest of the run cannot be built.
-        interface.cleanup()
+        with library_output_on_stderr():
+            interface.cleanup()
         raise
 
     backend = RLGymBackend(
