@@ -157,30 +157,35 @@ def build_fake_snapshot() -> DashboardSnapshot:
             severity=Severity.INFO,
             source="Evaluation",
             message="Checkpoint baseline-demo-iter-01250 evaluated: 65.6% win rate over 32 games.",
+            is_demo=True,
         ),
         DashboardEvent(
             timestamp=datetime(2026, 12, 27, 0, 8, 12),
             severity=Severity.INFO,
             source="Training",
             message="Training resumed at PPO iteration 1,280.",
+            is_demo=True,
         ),
         DashboardEvent(
             timestamp=datetime(2026, 12, 27, 0, 7, 40),
             severity=Severity.WARNING,
             source="Rewards",
             message="Goal Reward contributes 62.5% of total training reward.",
+            is_demo=True,
         ),
         DashboardEvent(
             timestamp=datetime(2026, 12, 27, 0, 7, 16),
             severity=Severity.INFO,
             source="Checkpoints",
             message="Checkpoint baseline-demo-iter-01250 saved and published.",
+            is_demo=True,
         ),
         DashboardEvent(
             timestamp=datetime(2026, 12, 27, 0, 5, 2),
             severity=Severity.ERROR,
             source="Observer",
             message="Observer connection timed out; observer restarted independently (training unaffected).",
+            is_demo=True,
         ),
     )
 
@@ -233,6 +238,10 @@ def build_fake_snapshot() -> DashboardSnapshot:
 
 class FakeDashboardSource:
     """In-memory source used for the dashboard demo and integration tests."""
+
+    live_updates = False
+    #: The fake source answers no commands itself; the window explains that instead.
+    supported_commands = frozenset({"start", "pause", "resume", "stop"})
 
     def __init__(self, snapshot: DashboardSnapshot | None = None) -> None:
         self._snapshot = snapshot if snapshot is not None else build_fake_snapshot()

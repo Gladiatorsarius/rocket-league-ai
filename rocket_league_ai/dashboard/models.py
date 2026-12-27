@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Protocol
 
 
-class TrainingStatus(str, Enum):
+class TrainingStatus(StrEnum):
     IDLE = "idle"
     STARTING = "starting"
     RUNNING = "running"
@@ -17,13 +17,13 @@ class TrainingStatus(str, Enum):
     FAILED = "failed"
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
 
 
-class ProcessState(str, Enum):
+class ProcessState(StrEnum):
     RUNNING = "running"
     STOPPED = "stopped"
     UNAVAILABLE = "unavailable"
@@ -119,6 +119,8 @@ class DashboardEvent:
     severity: Severity
     source: str
     message: str
+    #: True when the row comes from the demo template instead of a live process.
+    is_demo: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,8 +157,18 @@ class DashboardSnapshot:
     networks: tuple[NetworkSummary, ...]
     latest_log_path: str
     is_demo: bool = False
+    #: Panels whose values are demo/template data rather than live measurements.
+    demo_sections: tuple[str, ...] = ()
 
 
 class DashboardDataSource(Protocol):
+    """Everything the GUI is allowed to assume about a dashboard source."""
+
+    #: True when the source produces new snapshots that the GUI should poll for.
+    live_updates: bool
+
+    #: Commands the source can actually execute; controls outside it stay disabled.
+    supported_commands: frozenset[str]
+
     def snapshot(self) -> DashboardSnapshot:
         ...

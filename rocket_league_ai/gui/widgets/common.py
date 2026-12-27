@@ -2,42 +2,34 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QProgressBar,
     QSizePolicy,
     QToolTip,
     QVBoxLayout,
-    QHBoxLayout,
     QWidget,
 )
 
-from rocket_league_ai.gui.styles.theme import COLORS
+from rocket_league_ai.gui.styles.theme import BADGE_TONES, COLORS
 
 
 class StatusBadge(QLabel):
-    _TONES = {
-        "neutral": ("#334155", "#e2e8f0"),
-        "info": ("#1e3a5f", "#9fd0ff"),
-        "good": ("#164534", "#7ef0be"),
-        "warning": ("#4a3712", "#ffd479"),
-        "danger": ("#4c1f24", "#ffa3a3"),
-        "purple": ("#35275a", "#d0bfff"),
-    }
-
     def __init__(self, text: str = "", tone: str = "neutral", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.set_status(text, tone)
 
     def set_status(self, text: str, tone: str = "neutral") -> None:
         self.setText(text)
-        background, foreground = self._TONES.get(tone, self._TONES["neutral"])
+        background, foreground = BADGE_TONES.get(tone, BADGE_TONES["neutral"])
         self.setStyleSheet(
             f"QLabel {{ background-color: {background}; color: {foreground}; "
             "border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 600; }"
@@ -138,8 +130,17 @@ class ResourceBar(QWidget):
         if percent is None:
             self.bar.setVisible(False)
             return
+        clamped = max(0.0, min(100.0, percent))
         self.bar.setVisible(True)
-        self.bar.setValue(max(0, min(100, round(percent))))
+        self.bar.setValue(round(clamped))
+        colour = COLORS["accent"]
+        if clamped >= 92:
+            colour = COLORS["danger"]
+        elif clamped >= 80:
+            colour = COLORS["warning"]
+        self.bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background-color: {colour}; border-radius: 5px; }}"
+        )
 
 
 class TrendChart(QWidget):
@@ -169,7 +170,7 @@ class TrendChart(QWidget):
         values = [point[1] for point in self._points]
         min_iteration, max_iteration = min(iterations), max(iterations)
         min_value, max_value = min(values), max(values)
-        if min_value == max_value:
+        if min_value == max_value:  # noqa: SIM108 - a flat series needs a different padding rule
             padding = abs(min_value) * 0.1 or 1.0
         else:
             padding = (max_value - min_value) * 0.12
@@ -183,7 +184,8 @@ class TrendChart(QWidget):
     def _y_for(self, value: float, plot: QRectF, low: float, high: float) -> float:
         return plot.bottom() - (value - low) / (high - low) * plot.height()
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event: QPaintEvent | None) -> None:  # Qt override
+        del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         plot = self._plot_rect()
@@ -265,8 +267,8 @@ class TrendChart(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(hover_point, 4.0, 4.0)
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
-        if not self._points:
+    def mouseMoveEvent(self, event: QMouseEvent | None) -> None:  # Qt override
+        if event is None or not self._points:
             super().mouseMoveEvent(event)
             return
         plot = self._plot_rect()
@@ -290,7 +292,7 @@ class TrendChart(QWidget):
             )
             self.update()
 
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event: QEvent | None) -> None:  # Qt override
         self._clear_hover()
         super().leaveEvent(event)
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -27,6 +29,7 @@ from rocket_league_ai.dashboard.models import (
     Severity,
     TrainingStatus,
 )
+from rocket_league_ai.dashboard.rewards import dominant_reward_share, share_rows
 from rocket_league_ai.gui.styles.theme import COLORS
 from rocket_league_ai.gui.widgets.common import (
     DetailGrid,
@@ -35,8 +38,6 @@ from rocket_league_ai.gui.widgets.common import (
     StatusBadge,
     TrendChart,
 )
-
-DOMINANT_REWARD_SHARE = 0.55
 
 _STATUS_TONES = {
     TrainingStatus.IDLE: "neutral",
@@ -71,7 +72,7 @@ _ALLOWED_COMMANDS = {
 def format_duration(seconds: float | None) -> str:
     if seconds is None or seconds < 0:
         return "Unavailable"
-    total = int(round(seconds))
+    total = round(seconds)
     hours, remainder = divmod(total, 3600)
     minutes, remaining_seconds = divmod(remainder, 60)
     if hours:
@@ -81,20 +82,39 @@ def format_duration(seconds: float | None) -> str:
     return f"{remaining_seconds}s"
 
 
-def _format_datetime(value) -> str:
+def _set_style_role(widget: QLabel, name: str) -> None:
+    """Swap a label between stylesheet roles, repolishing so the rule applies."""
+    if widget.objectName() == name:
+        return
+    widget.setObjectName(name)
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
+
+
+def _format_datetime(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M")
 
 
-def _card(title: str, subtitle: str = "") -> tuple[QFrame, QVBoxLayout]:
+def _card(
+    title: str, subtitle: str = "", chip: QLabel | None = None
+) -> tuple[QFrame, QVBoxLayout]:
     card = QFrame()
     card.setObjectName("card")
     layout = QVBoxLayout(card)
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(10)
 
+    title_row = QHBoxLayout()
+    title_row.setSpacing(8)
     title_label = QLabel(title)
     title_label.setObjectName("sectionTitle")
-    layout.addWidget(title_label)
+    title_row.addWidget(title_label)
+    if chip is not None:
+        title_row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+    title_row.addStretch(1)
+    layout.addLayout(title_row)
     if subtitle:
         subtitle_label = QLabel(subtitle)
         subtitle_label.setObjectName("sectionSubtitle")
@@ -152,7 +172,7 @@ class NetworkCard(QFrame):
     def set_network(self, network: NetworkSummary | None) -> None:
         if network is None:
             self.compatibility_badge.set_status("Unavailable", "neutral")
-            self.details.set_values({key: "—" for key in self.details.values})
+            self.details.set_values(dict.fromkeys(self.details.values, "—"))
             return
         module_display = network.module_path
         if ":" in module_display:
@@ -183,10 +203,20 @@ class DashboardPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.snapshot: DashboardSnapshot | None = None
+        self._chips: dict[str, QLabel] = {}
+        self._supported_commands: frozenset[str] = frozenset({"start", "pause", "resume", "stop"})
+        self._events_cache: tuple | None = None
+        self._rewards_cache: tuple | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 14)
         root.setSpacing(12)
+
+        self.error_banner = QLabel("")
+        self.error_banner.setObjectName("errorBanner")
+        self.error_banner.setWordWrap(True)
+        self.error_banner.setVisible(False)
+        root.addWidget(self.error_banner)
 
         root.addLayout(self._build_header())
         root.addWidget(self._build_action_bar())
@@ -230,8 +260,7 @@ class DashboardPage(QWidget):
         left.addWidget(title)
         left.addWidget(self.experiment_name_label)
         left.addWidget(self.experiment_description_label)
-        header.addLayout(left)
-        header.addStretch(1)
+        header.addLayout(left, 1)
 
         right = QHBoxLayout()
         right.setSpacing(8)
@@ -359,6 +388,7 @@ class DashboardPage(QWidget):
         evaluation_card, eval_layout = _card(
             "Evaluation metrics",
             "Separate from training metrics. Each evaluation is tied to a checkpoint and fixed evaluation settings.",
+            chip=self._chip("evaluations"),
         )
         eval_layout.addWidget(_eyebrow("LATEST EVALUATION"))
 
@@ -409,6 +439,7 @@ class DashboardPage(QWidget):
         checkpoint_card, checkpoint_layout = _card(
             "Checkpoints",
             "Latest saved checkpoint and the checkpoint currently marked as best evaluated.",
+            chip=self._chip("checkpoints"),
         )
         checkpoint_layout.addWidget(_eyebrow("LATEST CHECKPOINT"))
         self.latest_checkpoint_grid = DetailGrid(
@@ -438,6 +469,7 @@ class DashboardPage(QWidget):
         resource_card, resource_layout = _card(
             "Processes & resources",
             "Observer usage is separate from training. Closing the observer does not stop training.",
+            chip=self._chip("resources"),
         )
 
         training_row = QHBoxLayout()
@@ -481,7 +513,9 @@ class DashboardPage(QWidget):
     def _build_networks_card(self) -> QFrame:
         card, layout = _card(
             "Active networks",
-            "Discovered Actor and Critic implementations for the current experiment. Python modules remain the source of truth.",
+            "Discovered Actor and Critic implementations for the current experiment. "
+            "Python modules remain the source of truth.",
+            chip=self._chip("networks"),
         )
         networks_row = QHBoxLayout()
         networks_row.setSpacing(12)
@@ -497,6 +531,7 @@ class DashboardPage(QWidget):
             "Reward components",
             "Discovered reward functions. Contribution is the signed weighted average per episode; "
             "share is relative to the signed total of all enabled components.",
+            chip=self._chip("rewards"),
         )
         self.reward_config_label = QLabel("Active configuration: —")
         self.reward_config_label.setObjectName("detailValue")
@@ -506,16 +541,19 @@ class DashboardPage(QWidget):
         self.reward_table.setHorizontalHeaderLabels(
             ["Component", "Category", "Weight", "Enabled", "Contribution", "Share"]
         )
-        self.reward_table.verticalHeader().setVisible(False)
+        vertical_header = self.reward_table.verticalHeader()
+        if vertical_header is not None:
+            vertical_header.setVisible(False)
+            vertical_header.setDefaultSectionSize(30)
         self.reward_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.reward_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.reward_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.reward_table.setAlternatingRowColors(True)
-        self.reward_table.verticalHeader().setDefaultSectionSize(30)
         header = self.reward_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in range(1, 6):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        if header is not None:
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            for column in range(1, 6):
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.reward_table)
 
         self.reward_empty_label = QLabel("No reward components discovered.")
@@ -534,16 +572,62 @@ class DashboardPage(QWidget):
         card, layout = _card(
             "Recent events",
             "Recent activity and errors from training, evaluation, observer, and GUI processes.",
+            chip=self._chip("events"),
         )
         self.events_layout = QVBoxLayout()
         self.events_layout.setSpacing(6)
         layout.addLayout(self.events_layout)
         return card
 
+    @property
+    def demo_chips(self) -> dict[str, QLabel]:
+        """The demo chips by section name, so tests can check what is marked."""
+        return dict(self._chips)
+
+    def _chip(self, section: str) -> QLabel:
+        chip = QLabel("DEMO")
+        chip.setObjectName("demoChip")
+        chip.setToolTip("This panel shows demo values, not measurements from a live process")
+        chip.setVisible(False)
+        self._chips[section] = chip
+        return chip
+
+    def set_supported_commands(self, commands: frozenset[str]) -> None:
+        """Tell the page which training commands the connected source can execute."""
+        self._supported_commands = frozenset(commands)
+        if self.snapshot is not None:
+            self._update_controls(self.snapshot.training_status)
+
+    def show_error(self, message: str) -> None:
+        """Keep the failure visible for as long as the source stays broken."""
+        reason = message.strip()
+        if not reason.endswith((".", "!", "?")):
+            reason += "."
+        self.error_banner.setText(
+            f"Dashboard data is stale: {reason} "
+            "Training controls stay disabled until the source recovers."
+        )
+        self.error_banner.setVisible(True)
+
+    def clear_error(self) -> None:
+        if self.error_banner.isVisible():
+            self.error_banner.setText("")
+            self.error_banner.setVisible(False)
+
+    def _update_demo_chips(self, snapshot: DashboardSnapshot) -> None:
+        demo_sections = set(snapshot.demo_sections)
+        for section, chip in self._chips.items():
+            chip.setVisible(section in demo_sections)
+
     def update_snapshot(self, snapshot: DashboardSnapshot) -> None:
+        changed = snapshot != self.snapshot
         self.snapshot = snapshot
-        self._update_header(snapshot)
+        self.clear_error()
         self._update_controls(snapshot.training_status)
+        if not changed:
+            return
+        self._update_header(snapshot)
+        self._update_demo_chips(snapshot)
         self._update_overview(snapshot)
         self._update_reward_chart(snapshot)
         self._update_evaluation(snapshot)
@@ -560,10 +644,19 @@ class DashboardPage(QWidget):
         self.experiment_description_label.setVisible(bool(description))
         self.demo_badge.setVisible(snapshot.is_demo)
 
+    def disable_controls(self) -> None:
+        """Disable every training control, used while the data source is broken."""
+        for button in self._action_buttons.values():
+            button.setEnabled(False)
+
     def _update_controls(self, status: TrainingStatus) -> None:
-        allowed = _ALLOWED_COMMANDS[status]
+        allowed = _ALLOWED_COMMANDS[status] & self._supported_commands
         for command, button in self._action_buttons.items():
             button.setEnabled(command in allowed)
+            if command not in self._supported_commands:
+                button.setToolTip(
+                    f"{command.capitalize()} is not supported by the connected training source"
+                )
 
     def _update_overview(self, snapshot: DashboardSnapshot) -> None:
         status = snapshot.training_status
@@ -605,13 +698,15 @@ class DashboardPage(QWidget):
     def _update_evaluation(self, snapshot: DashboardSnapshot) -> None:
         latest = snapshot.latest_evaluation
         if latest is None:
-            self.latest_eval_win_rate_label.setText("—")
+            _set_style_role(self.latest_eval_win_rate_label, "statValueEmpty")
+            self.latest_eval_win_rate_label.setText("n/a")
             self.latest_eval_games_label.setText("No evaluation results yet")
             self.latest_eval_checkpoint_label.setText("")
             self.latest_evaluation_grid.set_values(
                 {"goals": "Unavailable", "reward": "Unavailable", "evaluated_at": "Unavailable"}
             )
         else:
+            _set_style_role(self.latest_eval_win_rate_label, "statValue")
             self.latest_eval_win_rate_label.setText(f"{latest.win_rate * 100:.1f}%")
             self.latest_eval_games_label.setText(f"Win rate over {latest.episodes} games")
             self.latest_eval_checkpoint_label.setText(f"Checkpoint: {latest.checkpoint_id}")
@@ -626,18 +721,14 @@ class DashboardPage(QWidget):
                 }
             )
 
-        best_checkpoint = snapshot.best_checkpoint
-        if best_checkpoint is None:
-            self.best_evaluated_checkpoint_label.setText("No best checkpoint yet")
-        else:
-            self.best_evaluated_checkpoint_label.setText(
-                f"{best_checkpoint.identifier} (iteration {best_checkpoint.iteration:,})"
-            )
-
         best_evaluation = snapshot.best_evaluation
         if best_evaluation is None:
+            self.best_evaluated_checkpoint_label.setText("No best checkpoint yet")
             self.best_evaluation_summary_label.setText("No evaluation results yet")
         else:
+            self.best_evaluated_checkpoint_label.setText(
+                f"Checkpoint {best_evaluation.checkpoint_id}"
+            )
             self.best_evaluation_summary_label.setText(
                 f"{best_evaluation.win_rate * 100:.1f}% win rate over {best_evaluation.episodes} games · "
                 f"goals {best_evaluation.goals_for} / {best_evaluation.goals_against} "
@@ -651,11 +742,11 @@ class DashboardPage(QWidget):
             self.latest_checkpoint_grid.set_values(
                 {
                     "checkpoint": "No checkpoints saved yet",
-                    "progress": "—",
-                    "saved_at": "—",
-                    "architecture": "—",
-                    "path": "—",
-                    "state": "—",
+                    "progress": "Unavailable",
+                    "saved_at": "Unavailable",
+                    "architecture": "Unavailable",
+                    "path": "Unavailable",
+                    "state": "Unavailable",
                 }
             )
         else:
@@ -741,64 +832,49 @@ class DashboardPage(QWidget):
             f"Active configuration: {snapshot.reward_configuration or 'Unavailable'}"
         )
         rewards = snapshot.rewards
-        enabled_rewards = [reward for reward in rewards if reward.enabled]
-        total_contribution = sum(reward.contribution for reward in enabled_rewards)
+        rows = share_rows(rewards)
 
-        self.reward_table.setRowCount(len(rewards))
-        self.reward_empty_label.setVisible(not rewards)
-        for row, reward in enumerate(rewards):
-            if reward.enabled:
-                contribution_text = f"{reward.contribution:+.3f}"
-                if total_contribution == 0:
-                    share_text = "n/a"
-                elif reward.contribution == 0:
-                    share_text = "0.0%"
+        cache_key = (snapshot.reward_configuration, rewards)
+        if cache_key != self._rewards_cache:
+            self._rewards_cache = cache_key
+            self.reward_table.setRowCount(len(rewards))
+            self.reward_empty_label.setVisible(not rewards)
+            for row, (reward, share) in enumerate(zip(rewards, rows, strict=True)):
+                if share is None:
+                    contribution_text = "\u2014"
+                    share_text = "\u2014"
                 else:
-                    share_text = f"{reward.contribution / total_contribution * 100:.1f}%"
-            else:
-                contribution_text = "—"
-                share_text = "—"
+                    contribution_text = f"{reward.contribution:+.3f}"
+                    share_text = share.percent_text
 
-            values = [
-                reward.name,
-                reward.category,
-                f"{reward.weight:g}",
-                "Yes" if reward.enabled else "No",
-                contribution_text,
-                share_text,
-            ]
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if column >= 2:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if not reward.enabled:
-                    item.setForeground(QColor(COLORS["muted"]))
-                if column == 0 and reward.description:
-                    item.setToolTip(reward.description)
-                self.reward_table.setItem(row, column, item)
+                values = [
+                    reward.name,
+                    reward.category,
+                    f"{reward.weight:g}",
+                    "Yes" if reward.enabled else "No",
+                    contribution_text,
+                    share_text,
+                ]
+                for column, text in enumerate(values):
+                    item = QTableWidgetItem(text)
+                    if column >= 2:
+                        item.setTextAlignment(
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                        )
+                    if not reward.enabled:
+                        item.setForeground(QColor(COLORS["muted"]))
+                    if column == 0 and reward.description:
+                        item.setToolTip(reward.description)
+                    self.reward_table.setItem(row, column, item)
 
-        row_height = 30
-        table_height = 38 + max(1, len(rewards)) * row_height + 4
-        self.reward_table.setFixedHeight(min(table_height, 340))
+            row_height = 30
+            table_height = 38 + max(1, len(rewards)) * row_height + 4
+            self.reward_table.setFixedHeight(min(table_height, 340))
 
-        dominant = None
-        dominant_share = 0.0
-        if total_contribution > 0:
-            candidate = max(enabled_rewards, key=lambda reward: reward.contribution, default=None)
-            if candidate is not None:
-                dominant_share = candidate.contribution / total_contribution
-                if dominant_share > DOMINANT_REWARD_SHARE:
-                    dominant = candidate
-        elif total_contribution < 0:
-            candidate = min(enabled_rewards, key=lambda reward: reward.contribution, default=None)
-            if candidate is not None:
-                dominant_share = candidate.contribution / total_contribution
-                if dominant_share > DOMINANT_REWARD_SHARE:
-                    dominant = candidate
-
+        dominant = dominant_reward_share(rewards)
         if dominant is not None:
             self.dominant_reward_warning.setText(
-                f"Reward warning: {dominant.name} accounts for {dominant_share * 100:.1f}% "
+                f"Reward warning: {dominant.component.name} accounts for {dominant.percent_text} "
                 "of the signed total reward across enabled components. "
                 "One component dominates the reward signal; review the weights."
             )
@@ -808,14 +884,21 @@ class DashboardPage(QWidget):
             self.dominant_reward_warning.setVisible(False)
 
     def _update_events(self, snapshot: DashboardSnapshot) -> None:
+        events = snapshot.recent_events
+        if events == self._events_cache:
+            return
+        self._events_cache = events
+
         while self.events_layout.count():
             item = self.events_layout.takeAt(0)
+            if item is None:
+                break
             widget = item.widget()
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()
 
-        if not snapshot.recent_events:
+        if not events:
             empty = QLabel("No events recorded.")
             empty.setObjectName("detailCaption")
             self.events_layout.addWidget(empty)
@@ -826,7 +909,7 @@ class DashboardPage(QWidget):
             Severity.WARNING: "warning",
             Severity.ERROR: "danger",
         }
-        for event in snapshot.recent_events:
+        for event in events:
             row_frame = QFrame()
             row_frame.setObjectName("eventRow")
             row_layout = QHBoxLayout(row_frame)
@@ -842,6 +925,7 @@ class DashboardPage(QWidget):
             source_label.setMinimumWidth(78)
             message_label = QLabel(event.message)
             message_label.setObjectName("eventMessage")
+            message_label.setTextFormat(Qt.TextFormat.PlainText)
             message_label.setWordWrap(True)
             message_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
@@ -849,4 +933,8 @@ class DashboardPage(QWidget):
             row_layout.addWidget(severity_badge, 0, Qt.AlignmentFlag.AlignTop)
             row_layout.addWidget(source_label, 0, Qt.AlignmentFlag.AlignTop)
             row_layout.addWidget(message_label, 1)
+            if event.is_demo:
+                demo_chip = QLabel("DEMO")
+                demo_chip.setObjectName("demoChip")
+                row_layout.addWidget(demo_chip, 0, Qt.AlignmentFlag.AlignTop)
             self.events_layout.addWidget(row_frame)

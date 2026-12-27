@@ -23,6 +23,8 @@ from rocket_league_ai.gui.pages.dashboard import DashboardPage
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
 
+ALL_COMMANDS = frozenset({"start", "pause", "resume", "stop"})
+
 PAGE_NAMES = (
     "Dashboard",
     "Training",
@@ -62,6 +64,7 @@ class MainWindow(QMainWindow):
 
         self.pages_stack = QStackedWidget()
         self.dashboard = DashboardPage()
+        self.dashboard.set_supported_commands(self._supported_commands())
         self.dashboard.command_requested.connect(self._on_command_requested)
         self.dashboard.refresh_requested.connect(self.refresh_dashboard)
         self.dashboard.open_viewer_requested.connect(
@@ -81,6 +84,10 @@ class MainWindow(QMainWindow):
 
         self.show_page("Dashboard")
         self.refresh_dashboard()
+
+    def _supported_commands(self) -> frozenset[str]:
+        commands = getattr(self.data_source, "supported_commands", ALL_COMMANDS)
+        return frozenset(commands)
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -154,30 +161,67 @@ class MainWindow(QMainWindow):
     def current_page_name(self) -> str:
         return PAGE_NAMES[self.pages_stack.currentIndex()]
 
+    def _show_status(self, message: str, timeout_ms: int) -> None:
+        bar = self.statusBar()
+        if bar is not None:
+            bar.showMessage(message, timeout_ms)
+
     def refresh_dashboard(self) -> None:
         try:
             snapshot = self.data_source.snapshot()
         except Exception as exc:  # keep the GUI alive and surface the failure
             self.last_refresh_error = exc
-            self.statusBar().showMessage(f"Dashboard refresh failed: {exc}", 10000)
+            self.dashboard.show_error(str(exc))
+            self.dashboard.disable_controls()
+            self._show_status(f"Dashboard refresh failed: {exc}", 10000)
             return
         self.last_refresh_error = None
         self.dashboard.update_snapshot(snapshot)
         suffix = " · demo data (fake values)" if snapshot.is_demo else ""
-        self.statusBar().showMessage(f"Dashboard updated{suffix}", 4000)
+        self._show_status(f"Dashboard updated{suffix}", 4000)
 
     def _on_command_requested(self, command: str) -> None:
         labels = {"start": "Start", "pause": "Pause", "resume": "Resume", "stop": "Stop"}
         label = labels.get(command, command)
-        self.statusBar().showMessage(
-            f"{label} requested. Training controls are not connected to a training process in this milestone.",
-            6000,
-        )
+        supported = self._supported_commands()
+        if command not in supported:
+            self._show_status(
+                f"{label} is not available: the connected training source only supports "
+                f"{_join_commands(supported)}.",
+                6000,
+            )
+            return
+        send_command = getattr(self.data_source, "send_command", None)
+        if not callable(send_command):
+            self._show_status(
+                f"{label} requested. Training controls are not connected to a training process "
+                "in this milestone.",
+                6000,
+            )
+            return
+        try:
+            send_command(command)
+        except Exception as exc:
+            self.last_refresh_error = exc
+            self.dashboard.show_error(str(exc))
+            self.dashboard.disable_controls()
+            self._show_status(f"{label} failed: {exc}", 10000)
+            return
+        self._show_status(f"{label} command sent to the training process.", 6000)
+
+
+def _join_commands(commands: frozenset[str]) -> str:
+    names = sorted(command.capitalize() for command in commands)
+    if not names:
+        return "no commands"
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
     app = QApplication.instance()
-    if app is None:
+    if app is None:  # noqa: SIM108 - an explicit branch reads better than a cast ternary
         app = QApplication(sys.argv if argv is None else argv)
     else:
         app = cast(QApplication, app)
