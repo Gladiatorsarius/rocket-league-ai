@@ -25,6 +25,20 @@ from rocket_league_ai.integrations.rlviser import (
 )
 
 
+@pytest.fixture(autouse=True)
+def a_working_directory_without_a_binary(tmp_path, monkeypatch):
+    """Keep these tests off the project root.
+
+    The README tells a person to put the RLViser binary in the project root, and
+    ``find_binary`` looks in the working directory, so a developer who followed the
+    README would otherwise fail the tests that prove a missing binary is reported.
+    Each test runs in its own empty directory instead.
+    """
+    empty = tmp_path / "working-directory"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+
 class FakeRLViserPy:
     """Stands in for the compiled rlviser_py module."""
 
