@@ -40,6 +40,8 @@ class LogsPage(PageScaffold):
         self.service = service if service is not None else LogService("experiments")
         self.logs: tuple[LogFile, ...] = ()
         self.selected_path: str | None = None
+        #: True while the newest file is the one on screen; picking an older file stops the follow.
+        self.follows_newest = True
 
         self.body.addWidget(self._build_logs_card())
         self.body.addWidget(self._build_content_card())
@@ -119,7 +121,7 @@ class LogsPage(PageScaffold):
         self.diagnostics_grid.set_values(
             {
                 diagnostic.name: (
-                    diagnostic.version if diagnostic.available else f"not installed ({diagnostic.version})"
+                    diagnostic.version if diagnostic.available else f"not installed (version {diagnostic.version})"
                 )
                 for diagnostic in diagnostics
             }
@@ -168,13 +170,19 @@ class LogsPage(PageScaffold):
         self.table.setFixedHeight(min(height, 260))
 
         paths = [str(log.path) for log in self.logs]
-        if self.selected_path in paths:
-            self.table.selectRow(paths.index(self.selected_path))
+        if self.logs and (self.follows_newest or self.selected_path not in paths):
+            index = 0
         elif self.logs:
-            self.table.selectRow(0)
+            index = paths.index(str(self.selected_path))
         else:
             self.selected_path = None
             self._show_log(None)
+            return
+        # Selecting the row the table already has emits no selectionChanged, so the
+        # content pane is refreshed here instead of relying on the signal.
+        self.table.selectRow(index)
+        self.selected_path = paths[index]
+        self._show_log(self.logs[index])
 
     def _on_selection_changed(self) -> None:
         model = self.table.selectionModel()
@@ -185,6 +193,7 @@ class LogsPage(PageScaffold):
             return
         index = rows[0].row()
         if 0 <= index < len(self.logs):
+            self.follows_newest = index == 0
             self.selected_path = str(self.logs[index].path)
             self._show_log(self.logs[index])
 
@@ -201,12 +210,21 @@ class LogsPage(PageScaffold):
             self.show_error(str(exc))
             return
         self.clear_error()
-        if tail.truncated:
+        if tail.truncated_by_size:
+            caption = (
+                f"{log.path} · file is {_format_size(tail.size_bytes)}; showing its last "
+                f"{_plural(tail.shown_lines, 'line')} read from the last {_format_size(tail.read_bytes)}"
+            )
+        elif tail.truncated:
             caption = f"{log.path} · showing the last {tail.shown_lines} of {tail.total_lines} lines"
         else:
-            caption = f"{log.path} · {tail.total_lines} lines, all shown"
+            caption = f"{log.path} · {_plural(tail.total_lines, 'line')}, all shown"
         self.content_caption.setText(caption)
         self.content_view.setPlainText("\n".join(tail.lines))
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _format_size(size_bytes: int) -> str:

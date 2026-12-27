@@ -37,7 +37,7 @@ def format_value(value: Any) -> str:
     if value is None:
         return "not set"
     if isinstance(value, float):
-        return f"{value:g}"
+        return format(value, ".12g")
     if isinstance(value, dict):
         if not value:
             return "none"
@@ -237,7 +237,17 @@ class ConfigurationPage(PageScaffold):
             self._show_presets()
             return
 
-        self.select_experiment(self.experiment_picker.currentText())
+        # The entries are already parsed; selecting from the picker would parse them again.
+        name = self.experiment_picker.currentText()
+        entry = next((candidate for candidate in entries if candidate.name == name), None)
+        self.entry = entry
+        if entry is None:
+            self._clear_configuration()
+            self.set_status("No experiment selected", "warning")
+            self.summary_badge.set_status("Not loaded", "neutral")
+            self.path_label.setText("No experiment selected.")
+        else:
+            self._apply_entry(entry)
         self._show_presets()
 
     def select_experiment(self, name: str) -> None:
@@ -254,6 +264,9 @@ class ConfigurationPage(PageScaffold):
             self.summary_badge.set_status("Not loaded", "neutral")
             self.path_label.setText("No experiment selected.")
             return
+        self._apply_entry(entry)
+
+    def _apply_entry(self, entry: ExperimentEntry) -> None:
         self.clear_error()
         self.path_label.setText(str(entry.config_path))
         if entry.error is not None:
@@ -333,4 +346,7 @@ class ConfigurationPage(PageScaffold):
 
     def _show_failure(self, message: str) -> None:
         self.set_status("Could not read experiments", "danger")
+        self.entry = None
+        self._clear_configuration()
+        self.summary_badge.set_status("Unavailable", "warning")
         self.show_error(message)

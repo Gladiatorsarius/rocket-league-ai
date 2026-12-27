@@ -158,6 +158,22 @@ def test_the_page_fits_the_minimum_window(qapp, experiments_root: Path):
     page.close()
 
 
+def test_a_read_failure_clears_the_previous_configuration(qapp, experiments_root: Path):
+    make_experiment(experiments_root, "baseline")
+    page = ConfigurationPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+    assert page._grids["environment"].values["tick_skip"].text() == "8"
+
+    page._show_failure("the experiments directory could not be read")
+
+    assert page.error_banner.isVisible()
+    assert page.status_badge.text() == "Could not read experiments"
+    assert page._grids["environment"].values["tick_skip"].text() == "—"
+    assert page.validation_label.text() == "No configuration loaded."
+    page.close()
+
+
 def test_switching_experiments_loads_the_other_file(qapp, experiments_root: Path):
     make_experiment(experiments_root, "baseline")
     save_config(
@@ -190,6 +206,8 @@ def test_switching_experiments_loads_the_other_file(qapp, experiments_root: Path
         ({}, "none"),
         (("a", "b"), "a, b"),
         ({"value": 0.5}, "value=0.5"),
+        (0.123456789, "0.123456789"),
+        (1.0 / 3.0, "0.333333333333"),
     ],
 )
 def test_configuration_values_are_rendered_as_the_file_states_them(value, expected):

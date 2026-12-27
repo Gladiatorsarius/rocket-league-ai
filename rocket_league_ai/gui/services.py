@@ -43,7 +43,7 @@ class ExperimentEntry:
     error: str | None
     checkpoint_count: int
     log_count: int
-    modified_at: datetime | None
+    last_activity: datetime | None
 
     @property
     def has_config(self) -> bool:
@@ -97,7 +97,7 @@ class ExperimentRepository:
             error=error,
             checkpoint_count=_published_checkpoints(directory / "checkpoints"),
             log_count=_count_files(directory / "logs", "*.log"),
-            modified_at=_modified(config_path if config_path.exists() else directory),
+            last_activity=_last_activity(directory),
         )
 
 
@@ -115,11 +115,20 @@ class LogFile:
 
 @dataclass(frozen=True)
 class LogTail:
-    """The end of a log file, and how much of the file that is."""
+    """The end of a log file, and exactly how much of the file that is.
+
+    ``total_lines`` counts the lines of the part that was read. When the file is
+    larger than the read cap, ``truncated_by_size`` is set and ``size_bytes`` is
+    the real file size, so a page can say what it left out without inventing a
+    line count for bytes it never read.
+    """
 
     lines: tuple[str, ...]
     total_lines: int
     truncated: bool
+    size_bytes: int
+    read_bytes: int
+    truncated_by_size: bool
 
     @property
     def shown_lines(self) -> int:
@@ -178,6 +187,12 @@ class LogService:
         """
         file_path = Path(path)
         try:
+            resolved = file_path.resolve()
+        except OSError as exc:
+            raise ServiceError(f"cannot read {file_path}: {exc}") from exc
+        if self.root.resolve() not in resolved.parents:
+            raise ServiceError(f"cannot read {file_path}: it is outside {self.root}")
+        try:
             size = file_path.stat().st_size
             with file_path.open("rb") as handle:
                 if size > _TAIL_BYTES:
@@ -190,11 +205,14 @@ class LogService:
             raise ServiceError(f"cannot read {file_path}: {exc}") from exc
         text = raw.decode("utf-8", errors="replace")
         lines = text.splitlines()
-        truncated = len(lines) > max_lines or size > _TAIL_BYTES
+        truncated_by_size = size > _TAIL_BYTES
         return LogTail(
             lines=tuple(lines[-max_lines:]),
             total_lines=len(lines),
-            truncated=truncated,
+            truncated=len(lines) > max_lines or truncated_by_size,
+            size_bytes=size,
+            read_bytes=len(raw),
+            truncated_by_size=truncated_by_size,
         )
 
     def diagnostics(self) -> tuple[Diagnostic, ...]:
@@ -217,9 +235,9 @@ class LogService:
             items.append(
                 Diagnostic(
                     module_name,
-                    _distribution_version(distribution) if available else "not installed",
+                    _distribution_version(distribution),
                     available,
-                    "" if available else f"the {distribution} package is not installed",
+                    "" if available else f"{module_name} cannot be imported here",
                 )
             )
         return tuple(items)
@@ -227,14 +245,14 @@ class LogService:
 
 def _is_experiment_dir(path: Path) -> bool:
     """An experiment directory is one a run created, not the preset store beside it."""
-    return path.is_dir() and not path.name.startswith((".", PRESET_DIRECTORY))
+    return path.is_dir() and path.name != PRESET_DIRECTORY and not path.name.startswith(".")
 
 
 def _distribution_version(distribution: str) -> str:
     try:
         return importlib.metadata.version(distribution)
     except importlib.metadata.PackageNotFoundError:
-        return "version unknown"
+        return "unknown"
 
 
 def _count_files(directory: Path, pattern: str) -> int:
@@ -244,21 +262,40 @@ def _count_files(directory: Path, pattern: str) -> int:
 
 
 def _published_checkpoints(directory: Path) -> int:
-    """Count published checkpoint directories, ignoring in-flight publication."""
+    """Count published checkpoints, never an in-flight one.
+
+    Publication writes into ``.tmp-<id>`` and renames the finished directory into
+    place, so a published checkpoint is a directory that is not a temporary and
+    carries the metadata file a reader validates before using it.
+    """
     if not directory.is_dir():
         return 0
     return sum(
         1
         for path in directory.iterdir()
-        if path.is_dir() and not path.name.startswith(".tmp-")
+        if path.is_dir()
+        and not path.name.startswith(".tmp-")
+        and (path / "metadata.json").is_file()
     )
 
 
-def _modified(path: Path) -> datetime | None:
-    try:
-        return datetime.fromtimestamp(path.stat().st_mtime)
-    except OSError:
-        return None
+def _last_activity(directory: Path) -> datetime | None:
+    """The newest write inside an experiment, not just the frozen configuration file."""
+    newest: float | None = None
+    for candidate in (
+        directory,
+        directory / "config.json",
+        directory / "checkpoints",
+        directory / "logs",
+        directory / "metrics",
+        directory / "evaluations",
+    ):
+        try:
+            mtime = candidate.stat().st_mtime
+        except OSError:
+            continue
+        newest = mtime if newest is None else max(newest, mtime)
+    return None if newest is None else datetime.fromtimestamp(newest)
 
 
 class NetworkRegistryService:

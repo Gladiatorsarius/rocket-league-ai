@@ -84,6 +84,114 @@ def test_a_log_longer_than_the_view_is_truncated_and_labelled(qapp, experiments_
     page.close()
 
 
+def test_refreshing_updates_the_content_pane_of_the_same_file(qapp, experiments_root: Path):
+    path = write_log(experiments_root, "baseline", "train.log", "first\n")
+    page = LogsPage(LogService(experiments_root))
+    page.show()
+    qapp.processEvents()
+    assert page.content_view.toPlainText() == "first"
+
+    path.write_text("first\nsecond\n", encoding="utf-8")
+    page.refresh()
+    qapp.processEvents()
+
+    assert page.content_view.toPlainText().splitlines() == ["first", "second"]
+    assert "2 lines, all shown" in page.content_caption.text()
+    page.close()
+
+
+def test_refreshing_switches_to_a_newer_log_file(qapp, experiments_root: Path):
+    old = write_log(experiments_root, "baseline", "old.log", "old content\n")
+    page = LogsPage(LogService(experiments_root))
+    page.show()
+    qapp.processEvents()
+    assert page.content_view.toPlainText() == "old content"
+
+    new = write_log(experiments_root, "baseline", "new.log", "new content\n")
+    os.utime(old, (1_700_000_000, 1_700_000_000))
+    os.utime(new, (1_800_000_000, 1_800_000_000))
+    page.refresh()
+    qapp.processEvents()
+
+    # The page was showing the newest file, so it follows the new newest one.
+    assert page.selected_path == str(new)
+    assert page.content_view.toPlainText() == "new content"
+    page.close()
+
+
+def test_a_newer_file_does_not_steal_the_selection_from_an_older_one(qapp, experiments_root: Path):
+    old = write_log(experiments_root, "baseline", "old.log", "old content\n")
+    newer = write_log(experiments_root, "baseline", "newer.log", "newer content\n")
+    os.utime(old, (1_700_000_000, 1_700_000_000))
+    os.utime(newer, (1_800_000_000, 1_800_000_000))
+    page = LogsPage(LogService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    page.table.selectRow(1)  # the older file, chosen by hand
+    qapp.processEvents()
+    assert page.selected_path == str(old)
+
+    newest = write_log(experiments_root, "baseline", "newest.log", "newest content\n")
+    os.utime(newest, (1_900_000_000, 1_900_000_000))
+    page.refresh()
+    qapp.processEvents()
+
+    assert page.selected_path == str(old)
+    assert page.content_view.toPlainText() == "old content"
+    assert page.table.rowCount() == 3
+    page.close()
+
+
+def test_a_file_over_the_read_cap_is_described_without_a_fake_line_count(qapp, experiments_root: Path):
+    line = "x" * 99 + "\n"
+    text = line * 46_000  # about 4.6 MB, over the 4 MiB cap
+    write_log(experiments_root, "baseline", "train.log", text)
+
+    page = LogsPage(LogService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    caption = page.content_caption.text()
+    assert "file is 4.4 MiB" in caption or "file is 4.5 MiB" in caption or "file is 4.3 MiB" in caption
+    assert "read from the last 4.0 MiB" in caption
+    assert len(page.content_view.toPlainText().splitlines()) == 400
+    page.close()
+
+
+def test_a_log_outside_the_experiments_root_is_refused(tmp_path: Path):
+    root = tmp_path / "experiments"
+    root.mkdir()
+    outside = tmp_path / "outside.log"
+    outside.write_text("secret\n", encoding="utf-8")
+    service = LogService(root)
+
+    with pytest.raises(ServiceError):
+        service.tail(outside)
+
+
+def test_a_missing_package_reads_as_not_installed_with_an_unknown_version(qapp, experiments_root: Path):
+    service = LogService(experiments_root)
+    diagnostics = {item.name: item for item in service.diagnostics()}
+    missing = [
+        item
+        for item in diagnostics.values()
+        if not item.available
+    ]
+    page = LogsPage(service)
+    page.show()
+    qapp.processEvents()
+    values = {name: label.text() for name, label in page.diagnostics_grid.values.items()}
+
+    for item in missing:
+        assert values[item.name] == f"not installed (version {item.version})"
+        assert "not installed (not installed)" not in values[item.name]
+    for name, item in diagnostics.items():
+        if item.available:
+            assert values[name] == item.version
+    page.close()
+
+
 def test_an_unreadable_log_file_is_reported(qapp, experiments_root: Path):
     path = write_log(experiments_root, "baseline", "train.log", "started\n")
     path.chmod(0o000)

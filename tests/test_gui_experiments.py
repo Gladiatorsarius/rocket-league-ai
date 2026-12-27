@@ -35,9 +35,12 @@ def test_every_experiment_directory_is_listed_with_what_it_holds(qapp, experimen
         experiments_root,
         ExperimentConfig(name="baseline", environment=EnvironmentConfig(tick_skip=8)),
     )
-    (paths["checkpoints"] / "iter_00010").mkdir()
-    (paths["checkpoints"] / "iter_00020").mkdir()
+    for published in ("iter_00010", "iter_00020"):
+        (paths["checkpoints"] / published).mkdir()
+        (paths["checkpoints"] / published / "metadata.json").write_text("{}", encoding="utf-8")
     (paths["checkpoints"] / ".tmp-iter_00030").mkdir()
+    (paths["checkpoints"] / ".tmp-iter_00030" / "metadata.json").write_text("{}", encoding="utf-8")
+    (paths["checkpoints"] / "not-a-checkpoint").mkdir()
     (paths["logs"] / "train.log").write_text("started\n", encoding="utf-8")
 
     page = ExperimentsPage(ExperimentRepository(experiments_root))
@@ -53,6 +56,34 @@ def test_every_experiment_directory_is_listed_with_what_it_holds(qapp, experimen
     assert cells[0][3] == "2"  # the in-flight .tmp publication is not a published checkpoint
     assert cells[0][4] == "1"
     assert not page.empty_label.isVisible()
+    page.close()
+
+
+def test_refreshing_shows_a_configuration_file_that_appeared(qapp, experiments_root: Path):
+    (experiments_root / "empty-experiment").mkdir()
+    page = ExperimentsPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+    assert page.detail_grid.values["state"].text() == "config.json is missing"
+
+    save_config(ExperimentConfig(name="empty-experiment"), experiments_root / "empty-experiment" / "config.json")
+    page.refresh()
+    qapp.processEvents()
+
+    assert page.detail_grid.values["state"].text() == "0 problems"
+    assert table_cells(page.table)[0][1] == "read"
+    page.close()
+
+
+def test_a_directory_whose_name_starts_with_presets_is_still_an_experiment(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="presets-baseline"))
+    PresetStore(experiments_root / "presets").save("training", "fast", TrainingConfig(target_iterations=10))
+
+    page = ExperimentsPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert [row[0] for row in table_cells(page.table)] == ["presets-baseline"]
     page.close()
 
 

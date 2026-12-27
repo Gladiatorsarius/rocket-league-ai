@@ -21,7 +21,7 @@ from rocket_league_ai.gui.pages.scaffold import PageScaffold, not_implemented_pa
 from rocket_league_ai.gui.services import ExperimentEntry, ExperimentRepository
 from rocket_league_ai.gui.widgets.common import DetailGrid, card
 
-_COLUMNS = ("Experiment", "Configuration", "Validation", "Checkpoints", "Logs", "Last modified")
+_COLUMNS = ("Experiment", "Configuration", "Validation", "Checkpoints", "Logs", "Last activity")
 
 
 class ExperimentsPage(PageScaffold):
@@ -139,7 +139,7 @@ class ExperimentsPage(PageScaffold):
                 _validation_text(entry),
                 str(entry.checkpoint_count),
                 str(entry.log_count),
-                entry.modified_at.strftime("%Y-%m-%d %H:%M") if entry.modified_at else "—",
+                entry.last_activity.strftime("%Y-%m-%d %H:%M") if entry.last_activity else "—",
             )
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
@@ -153,12 +153,18 @@ class ExperimentsPage(PageScaffold):
 
         names = [entry.name for entry in self.entries]
         if self.selected_name in names:
-            self.table.selectRow(names.index(self.selected_name))
+            index = names.index(self.selected_name)
         elif self.entries:
-            self.table.selectRow(0)
+            index = 0
         else:
             self.selected_name = None
             self._show_entry(None)
+            return
+        # Selecting the row the table already has emits no selectionChanged, so the
+        # detail pane is refreshed here instead of relying on the signal.
+        self.table.selectRow(index)
+        self.selected_name = names[index]
+        self._show_entry(self.entries[index])
 
     def _on_selection_changed(self) -> None:
         model = self.table.selectionModel()
