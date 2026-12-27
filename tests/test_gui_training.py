@@ -167,17 +167,18 @@ def test_without_a_source_the_page_says_so(qapp, experiments_root: Path):
     page.close()
 
 
-def test_the_protocol_commands_are_listed_as_declared_not_executed(qapp, experiments_root: Path):
+def test_the_protocol_table_says_which_commands_are_executed(qapp, experiments_root: Path):
     page = TrainingPage(ExperimentRepository(experiments_root), FakeDashboardSource())
     page.show()
     qapp.processEvents()
 
     cells = table_cells(page.protocol_table)
-    names = [row[0] for row in cells]
-    assert "start_training" in names
-    assert "set_observer_speed" in names
-    assert {row[2] for row in cells} == {"declared, not executed"}
-    assert "Starting and steering a run: not implemented in this milestone" in visible_texts(page)
+    states = {row[0]: row[2] for row in cells}
+    assert states["start_training"] == "executed by the supervisor"
+    assert states["start_evaluation"] == "executed by the supervisor"
+    assert states["cancel_evaluation"] == "executed by the supervisor"
+    assert states["set_observer_speed"] == "declared, not executed"
+    assert states["reload_checkpoint"] == "declared, not executed"
     page.close()
 
 
@@ -198,3 +199,30 @@ def test_the_window_opens_the_real_training_page(qapp, experiments_root: Path):
     assert not window.training_page.grab().isNull()
     window.close()
     qapp.processEvents()
+
+
+def test_the_plan_shows_the_iteration_size_and_the_checkpoint_cadence(
+    qapp, experiments_root: Path
+) -> None:
+    """Both numbers decide what a run costs and what it leaves behind, so the plan shows them."""
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import CheckpointConfig, ExperimentConfig, TrainingConfig
+
+    config = ExperimentConfig(
+        name="demo",
+        training=TrainingConfig(target_iterations=500, timesteps_per_iteration=2500),
+        checkpoints=CheckpointConfig(every_iterations=25, keep_latest=4),
+    )
+    save_config(config, experiments_root / "demo" / "config.json")
+
+    page = TrainingPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+    page.selector.combo.setCurrentText("demo")
+    qapp.processEvents()
+
+    assert page.plan_grid.values["timesteps"].text() == "2,500"
+    assert page.plan_grid.values["checkpoints"].text() == (
+        "every 25 iterations, keeping the latest 4"
+    )
+    page.close()
