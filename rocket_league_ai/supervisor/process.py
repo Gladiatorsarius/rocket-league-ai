@@ -171,9 +171,12 @@ class ProcessTransport:
 class WorkerProcess:
     """One worker: what it said, what state it is in, and how to stop it."""
 
-    def __init__(self, transport: Transport, *, name: str = "trainer") -> None:
+    def __init__(self, transport: Transport, *, name: str = "trainer", dialect: str = "supervisor") -> None:
         self._transport = transport
         self._bridge = WorkerBridge()
+        # Which protocol this worker speaks: "supervisor" is version 2, "worker"
+        # is the training worker's version 1, read and written through the bridge.
+        self.dialect = dialect
         self.name = name
         self._events: list[Message] = []
         self._exit_code: int | None = None
@@ -209,7 +212,10 @@ class WorkerProcess:
         self._collect()
 
     def send(self, message_type: str, payload: dict | None = None, *, request_id: str | None = None) -> None:
-        """Ask the worker to do something, as one protocol v2 line."""
+        """Ask the worker to do something, in the dialect that worker speaks."""
+        if self.dialect == "worker":
+            self._transport.write_line(self._bridge.command(message_type, payload, request_id))
+            return
         self._transport.write_line(encode(message_type, payload, request_id))
 
     def read(self) -> list[Message]:
@@ -229,7 +235,10 @@ class WorkerProcess:
             if not line:
                 continue
             try:
-                self._events.extend(decode(event) for event in self._bridge.events(line))
+                if self.dialect == "worker":
+                    self._events.extend(decode(event) for event in self._bridge.events(line))
+                else:
+                    self._events.append(decode(line))
             except (MessageError, ProtocolError) as exc:
                 # A worker that breaks the protocol is reported, not trusted and
                 # not silently dropped.

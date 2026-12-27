@@ -31,13 +31,20 @@ class Supervisor:
 
     # -- lifecycle --------------------------------------------------------
 
-    def start(self, name: str, command: Sequence[str], *, cwd: str | None = None) -> WorkerProcess:
+    def start(
+        self,
+        name: str,
+        command: Sequence[str],
+        *,
+        cwd: str | None = None,
+        dialect: str = "supervisor",
+    ) -> WorkerProcess:
         """Start a worker process under this supervisor."""
         if self._stopping:
             raise TransportError("the supervisor is stopping; start a new one to run workers")
         if name in self._workers and self._workers[name].running:
             raise TransportError(f"a worker named {name!r} is already running")
-        worker = WorkerProcess(ProcessTransport(command, cwd=cwd), name=name)
+        worker = WorkerProcess(ProcessTransport(command, cwd=cwd), name=name, dialect=dialect)
         self._workers[name] = worker
         return worker
 

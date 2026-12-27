@@ -440,6 +440,7 @@ def test_the_real_worker_reports_only_measured_numbers():
         environment_steps=lambda: trainer.iteration * 10,
         average_reward=lambda: None,
         environments=1,
+        total_episodes=lambda: 0,
     )
     output = StringIO()
 

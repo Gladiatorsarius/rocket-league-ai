@@ -61,6 +61,24 @@ class LineFeed:
                 return json.loads(line)
 
 
+def drain_stderr(process: subprocess.Popen) -> None:
+    """Keep a child's stderr from filling its pipe and blocking the child.
+
+    The observer and the worker both send their own progress to stderr. A pipe
+    nobody reads fills up, and then the child blocks writing instead of working.
+    """
+
+    def _pump(stream) -> None:
+        try:
+            for _ in stream:
+                pass
+        except Exception:
+            pass
+
+    if process.stderr is not None:
+        threading.Thread(target=_pump, args=(process.stderr,), daemon=True).start()
+
+
 def start_worker() -> subprocess.Popen:
     process = subprocess.Popen(
         [sys.executable, "-m", "rocket_league_ai.training.worker", "--interval", "0.05"],
@@ -73,6 +91,7 @@ def start_worker() -> subprocess.Popen:
         bufsize=1,
     )
     assert process.stdin is not None and process.stdout is not None
+    drain_stderr(process)
     return process
 
 
@@ -96,6 +115,7 @@ def start_observer(experiment_root: Path, *extra: str) -> subprocess.Popen:
         bufsize=1,
     )
     assert process.stdin is not None and process.stdout is not None
+    drain_stderr(process)
     return process
 
 

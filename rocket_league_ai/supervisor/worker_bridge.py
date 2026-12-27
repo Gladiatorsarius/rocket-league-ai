@@ -1,9 +1,10 @@
 """The bridge between a training worker's protocol and the supervisor's.
 
-A training worker speaks version 1 of the protocol: one stats line per iteration,
-on stdout. The supervisor speaks version 2, whose events are typed and whose
-metrics travel as a dictionary. This module is the one place the translation
-happens, so neither side has to learn the other's dialect.
+A training worker speaks version 1 of the protocol: one stats line per iteration
+on stdout, and one command line per instruction on stdin. The supervisor speaks
+version 2, whose events are typed and whose metrics travel as a dictionary. This
+module is the one place the two are translated, so neither side has to learn the
+other's dialect.
 
 A number the worker has not measured is left out of the metrics rather than
 reported as zero.
@@ -12,18 +13,35 @@ reported as zero.
 from __future__ import annotations
 
 from rocket_league_ai.communication.messages import MessageError, decode, encode
-from rocket_league_ai.communication.protocol import ProtocolError, StatsUpdate, decode_stats
-
-#: The metric names the supervisor's pages read, in the order they are reported.
-METRIC_FIELDS = (
-    "ppo_iteration",
-    "total_environment_steps",
-    "total_episodes",
-    "elapsed_seconds",
-    "steps_per_second",
-    "average_training_reward",
-    "parallel_environments",
+from rocket_league_ai.communication.protocol import (
+    Command,
+    ProtocolError,
+    StatsUpdate,
+    decode_stats,
+    encode_command,
 )
+
+#: The supervisor commands a worker understands, and the command each one means.
+WORKER_COMMANDS = {
+    "start_training": Command.START,
+    "stop_training": Command.STOP,
+}
+
+
+class UnsupportedCommand(ProtocolError):
+    """A supervisor command this worker has no instruction for."""
+
+
+def worker_command(message_type: str) -> str:
+    """The worker's own command line for a supervisor command."""
+    try:
+        command = WORKER_COMMANDS[message_type]
+    except KeyError:
+        known = ", ".join(sorted(WORKER_COMMANDS))
+        raise UnsupportedCommand(
+            f"the worker has no instruction for {message_type!r}; it understands {known}"
+        ) from None
+    return encode_command(command)
 
 
 def _detail(update: StatsUpdate) -> str:
@@ -34,51 +52,8 @@ def _detail(update: StatsUpdate) -> str:
     )
 
 
-def metrics_of(update: StatsUpdate) -> dict[str, float]:
-    """The measured numbers of one stats line, with the unmeasured ones left out."""
-    values = update.stats
-    measured: dict[str, float] = {}
-    for name in METRIC_FIELDS:
-        value = getattr(values, name)
-        if value is None:
-            continue
-        measured[name] = float(value)
-    return measured
-
-
-def to_events(update: StatsUpdate) -> list[str]:
-    """The version 2 events one worker stats line becomes."""
-    events = [
-        encode(
-            "status",
-            {"status": update.stats.status.value, "detail": _detail(update)},
-        )
-    ]
-    metrics = metrics_of(update)
-    if metrics:
-        events.append(encode("metrics", {"metrics": metrics}))
-    return events
-
-
-def translate_line(line: str) -> list[str]:
-    """Translate one line of worker output, or raise ``ProtocolError`` for a bad one."""
-    return to_events(decode_stats(line))
-
-
-def error_event(message: str, *, source: str = "trainer") -> str:
-    """A version 2 error event for a worker line that could not be read."""
-    return encode("error", {"message": message, "source": source})
-
-
-def describe_failure(exc: Exception) -> str:
-    """A short account of a worker line that could not be read."""
-    if isinstance(exc, ProtocolError):
-        return f"the worker sent a line the supervisor could not read: {exc}"
-    return f"the worker sent a line the supervisor could not read: {type(exc).__name__}: {exc}"
-
-
 class WorkerBridge:
-    """One worker's lines, read as the supervisor's own protocol.
+    """One worker's conversation, read and written as the supervisor's protocol.
 
     A line that is already the supervisor's protocol passes through. A line in the
     worker's older dialect is translated, and the counts a run accumulates are
@@ -97,6 +72,14 @@ class WorkerBridge:
             return self._translate(line)
         return [line]
 
+    def command(self, message_type: str, payload: dict | None = None, request_id: str | None = None) -> str:
+        """The line to send the worker for one supervisor command.
+
+        A command the worker has no instruction for is refused rather than sent
+        in a dialect it would ignore.
+        """
+        return worker_command(message_type)
+
     def _translate(self, line: str) -> list[str]:
         update = decode_stats(line)
         steps = max(0, update.stats.total_environment_steps - self._steps)
@@ -104,9 +87,7 @@ class WorkerBridge:
         self._steps = update.stats.total_environment_steps
         self._episodes = update.stats.total_episodes
 
-        events = [
-            encode("status", {"status": update.stats.status.value, "detail": _detail(update)}),
-        ]
+        events = [encode("status", {"status": update.stats.status.value, "detail": _detail(update)})]
         metrics: dict[str, float] = {
             "iteration": float(update.stats.ppo_iteration),
             "timesteps": float(steps),
