@@ -23,12 +23,14 @@ from PyQt6.QtWidgets import (
 from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
+from rocket_league_ai.gui.pages.analytics import AnalyticsPage
 from rocket_league_ai.gui.pages.configuration import ConfigurationPage
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
 from rocket_league_ai.gui.pages.experiments import ExperimentsPage
 from rocket_league_ai.gui.pages.logs import LogsPage
 from rocket_league_ai.gui.pages.models import ModelsPage
 from rocket_league_ai.gui.pages.rewards import RewardsPage
+from rocket_league_ai.gui.pages.training import TrainingPage
 from rocket_league_ai.gui.services import ExperimentRepository, LogService
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
@@ -98,7 +100,11 @@ class MainWindow(QMainWindow):
         self.logs_page = LogsPage(LogService(self.experiments_root))
         self.models_page = ModelsPage(repository)
         self.rewards_page = RewardsPage(repository)
+        self.training_page = TrainingPage(repository, self.data_source)
+        self.analytics_page = AnalyticsPage(repository)
         implemented: dict[str, QWidget] = {
+            "Training": self.training_page,
+            "Analytics": self.analytics_page,
             "Rewards": self.rewards_page,
             "Models / Networks": self.models_page,
             "Experiments": self.experiments_page,
@@ -160,7 +166,7 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
         footer = QLabel(
-            "Milestone 3 · Dashboard, Rewards, Models,\nExperiments, Configuration, Logs"
+            "Milestone 3 · Training, Rewards, Models,\nAnalytics, Experiments, Configuration, Logs"
         )
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)

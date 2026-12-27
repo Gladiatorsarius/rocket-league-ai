@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PyQt6.QtWidgets import QLabel
+from rocket_league_ai.config.io import create_experiment_layout
+from rocket_league_ai.config.models import EvaluationConfig, ExperimentConfig, PPOConfig, TrainingConfig
+from rocket_league_ai.dashboard.fake_data import FakeDashboardSource, build_fake_snapshot
+from rocket_league_ai.dashboard.models import SourceNotReady
+from rocket_league_ai.gui.main import MainWindow
+from rocket_league_ai.gui.pages.training import TrainingPage
+from rocket_league_ai.gui.services import ExperimentRepository
+
+
+def visible_texts(widget) -> str:
+    return "\n".join(label.text() for label in widget.findChildren(QLabel) if label.isVisible())
+
+
+def table_cells(table) -> list[list[str]]:
+    return [
+        [table.item(row, column).text() for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
+
+
+@pytest.fixture
+def experiments_root(tmp_path: Path) -> Path:
+    root = tmp_path / "experiments"
+    root.mkdir()
+    return root
+
+
+class NotReadySource:
+    live_updates = True
+    supported_commands = frozenset({"start", "stop"})
+
+    def snapshot(self):
+        raise SourceNotReady("no snapshot yet")
+
+
+class BrokenSource:
+    live_updates = False
+    supported_commands = frozenset()
+
+    def snapshot(self):
+        raise RuntimeError("worker pipe closed")
+
+
+def test_the_plan_comes_from_the_configuration_file(qapp, experiments_root: Path):
+    create_experiment_layout(
+        experiments_root,
+        ExperimentConfig(
+            name="baseline",
+            training=TrainingConfig(
+                target_iterations=2500,
+                parallel_envs=4,
+                device="cuda",
+                seed=7,
+                ppo=PPOConfig(overrides={"learning_rate": 0.0003}),
+            ),
+            evaluation=EvaluationConfig(episodes=12),
+        ),
+    )
+    page = TrainingPage(ExperimentRepository(experiments_root), FakeDashboardSource())
+    page.show()
+    qapp.processEvents()
+
+    values = {name: label.text() for name, label in page.plan_grid.values.items()}
+    assert values["target"] == "2,500"
+    assert values["environments"] == "4"
+    assert values["device"] == "cuda"
+    assert values["seed"] == "7"
+    assert values["ppo"] == "learning_rate=0.0003"
+    assert values["episodes"] == "12"
+    assert "no problems" in page.plan_badge.text()
+    page.close()
+
+
+def test_live_numbers_are_reported_not_estimated(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    page = TrainingPage(ExperimentRepository(experiments_root), FakeDashboardSource())
+    page.show()
+    qapp.processEvents()
+
+    snapshot = build_fake_snapshot()
+    values = {name: label.text() for name, label in page.live_grid.values.items()}
+    assert values["status"] == "Running"
+    assert values["iteration"] == f"{snapshot.ppo_iteration:,} of {snapshot.target_iterations:,}"
+    assert values["steps"] == f"{snapshot.total_environment_steps:,}"
+    assert values["throughput"] == f"{snapshot.steps_per_second:,.1f}"
+    assert "demo data" in page.live_label.text()
+    assert page.status_badge.text() == "Running"
+    page.close()
+
+
+def test_a_worker_that_has_not_reported_yet_is_not_an_error(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    page = TrainingPage(ExperimentRepository(experiments_root), NotReadySource())
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "Waiting for the worker"
+    assert "has not reported yet" in page.live_label.text()
+    assert {label.text() for label in page.live_grid.values.values()} == {"Unavailable"}
+    assert not page.error_banner.isVisible()
+    page.close()
+
+
+def test_a_broken_source_is_surfaced(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    page = TrainingPage(ExperimentRepository(experiments_root), BrokenSource())
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "Training source error"
+    assert page.error_banner.isVisible()
+    assert "worker pipe closed" in page.error_banner.text()
+    page.close()
+
+
+def test_without_a_source_the_page_says_so(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    page = TrainingPage(ExperimentRepository(experiments_root), None)
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "No training source"
+    assert "without a training source" in page.live_label.text()
+    page.close()
+
+
+def test_the_protocol_commands_are_listed_as_declared_not_executed(qapp, experiments_root: Path):
+    page = TrainingPage(ExperimentRepository(experiments_root), FakeDashboardSource())
+    page.show()
+    qapp.processEvents()
+
+    cells = table_cells(page.protocol_table)
+    names = [row[0] for row in cells]
+    assert "start_training" in names
+    assert "set_observer_speed" in names
+    assert {row[2] for row in cells} == {"declared, not executed"}
+    assert "Starting and steering a run: not implemented in this milestone" in visible_texts(page)
+    page.close()
+
+
+def test_the_window_opens_the_real_training_page(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    window = MainWindow(data_source=FakeDashboardSource(), experiments_root=experiments_root)
+    window.resize(1024, 700)
+    window.show()
+    qapp.processEvents()
+
+    window.nav_buttons["Training"].click()
+    qapp.processEvents()
+
+    assert window.current_page_name == "Training"
+    assert window.training_page.isVisible()
+    assert "Training" not in window.placeholder_pages
+    assert window.training_page.minimumSizeHint().width() <= window.training_page.width()
+    assert not window.training_page.grab().isNull()
+    window.close()
+    qapp.processEvents()
