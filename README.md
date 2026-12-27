@@ -18,22 +18,34 @@ uv run mypy          # type check
 CI runs the same three commands on every push to `main` and on every pull
 request (`.github/workflows/ci.yml`).
 
-## Dashboard GUI (milestone 1)
+## Dashboard GUI (milestone 2)
 
 ```bash
 uv run python -m rocket_league_ai
 ```
 
-Only the Dashboard page is implemented in this milestone. It runs on a complete
-fake demo snapshot (`rocket_league_ai/dashboard/fake_data.py`) covering training
-metrics, rewards, networks, checkpoints, evaluations, resources, and events.
-The UI clearly marks demo data; all other sidebar pages are honest
-"not implemented" placeholders. No training backend is connected yet.
+Only the Dashboard page is implemented in this milestone. The GUI runs in one
+Python process and starts a separate simulated training worker process
+(`uv run python -m rocket_league_ai.training.worker`). The GUI never trains
+in-process: it sends commands to the worker and displays streamed stats.
+
+There is exactly one protocol between GUI and worker: newline-delimited JSON
+over stdin/stdout, defined in `rocket_league_ai/communication/protocol.py`.
+
+- GUI → worker: `{"type":"command","command":"start"}` or
+  `{"type":"command","command":"stop"}`
+- worker → GUI: `{"type":"stats","stats":{...},"chart":{...}}`
+
+The worker is simulated/demo training, not real RLGym learning yet. Rewards,
+networks, checkpoints, evaluations, resources, and events remain demo data from
+`rocket_league_ai/dashboard/fake_data.py`, and the UI marks the snapshot as demo
+data. The fake in-memory source (`FakeDashboardSource`) is still used by tests.
+All other sidebar pages are honest "not implemented" placeholders.
 
 The integration tests run headless (`QT_QPA_PLATFORM=offscreen`) and exercise
-the full dashboard with the complete fake rewards/networks snapshot. On minimal
-Linux systems PyQt6 also needs the system EGL library (for example
-`sudo apt install libegl1`).
+the full dashboard with the complete fake rewards/networks snapshot plus the
+real GUI/worker process boundary. On minimal Linux systems PyQt6 also needs the
+system EGL library (for example `sudo apt install libegl1`).
 
 ## Physics viewer
 

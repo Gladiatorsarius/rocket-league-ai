@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import sys
 from typing import cast
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -17,11 +18,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
+from rocket_league_ai.training.process_source import WorkerProcessSource
 
 ALL_COMMANDS = frozenset({"start", "pause", "resume", "stop"})
 
@@ -45,10 +48,13 @@ class MainWindow(QMainWindow):
     def __init__(self, data_source: DashboardDataSource | None = None) -> None:
         super().__init__()
         self.data_source: DashboardDataSource = (
-            data_source if data_source is not None else FakeDashboardSource()
+            data_source if data_source is not None else WorkerProcessSource()
         )
         self.last_refresh_error: Exception | None = None
         self.nav_buttons: dict[str, QPushButton] = {}
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(150)
+        self._poll_timer.timeout.connect(lambda: self.refresh_dashboard(quiet=True))
 
         self.setWindowTitle("Rocket League AI — Training Control Center")
         self.setMinimumSize(1024, 700)
@@ -84,6 +90,8 @@ class MainWindow(QMainWindow):
 
         self.show_page("Dashboard")
         self.refresh_dashboard()
+        if getattr(self.data_source, "live_updates", False):
+            self._poll_timer.start()
 
     def _supported_commands(self) -> frozenset[str]:
         commands = getattr(self.data_source, "supported_commands", ALL_COMMANDS)
@@ -122,7 +130,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
-        footer = QLabel("Milestone 1 · Dashboard demo\nFake data — no training backend")
+        footer = QLabel("Milestone 2 · Dashboard\nGUI + simulated training worker process")
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)
         layout.addWidget(footer)
@@ -166,7 +174,7 @@ class MainWindow(QMainWindow):
         if bar is not None:
             bar.showMessage(message, timeout_ms)
 
-    def refresh_dashboard(self) -> None:
+    def refresh_dashboard(self, *, quiet: bool = False) -> None:
         try:
             snapshot = self.data_source.snapshot()
         except Exception as exc:  # keep the GUI alive and surface the failure
@@ -175,10 +183,12 @@ class MainWindow(QMainWindow):
             self.dashboard.disable_controls()
             self._show_status(f"Dashboard refresh failed: {exc}", 10000)
             return
+        recovered = self.last_refresh_error is not None
         self.last_refresh_error = None
         self.dashboard.update_snapshot(snapshot)
-        suffix = " · demo data (fake values)" if snapshot.is_demo else ""
-        self._show_status(f"Dashboard updated{suffix}", 4000)
+        if not quiet or recovered:
+            suffix = " · demo data (fake values)" if snapshot.is_demo else ""
+            self._show_status(f"Dashboard updated{suffix}", 4000)
 
     def _on_command_requested(self, command: str) -> None:
         labels = {"start": "Start", "pause": "Pause", "resume": "Resume", "stop": "Stop"}
@@ -200,14 +210,14 @@ class MainWindow(QMainWindow):
             )
             return
         try:
-            send_command(command)
+            send_command(Command(command))
         except Exception as exc:
             self.last_refresh_error = exc
             self.dashboard.show_error(str(exc))
             self.dashboard.disable_controls()
             self._show_status(f"{label} failed: {exc}", 10000)
             return
-        self._show_status(f"{label} command sent to the training process.", 6000)
+        self._show_status(f"{label} command sent to the training worker.", 6000)
 
 
 def _join_commands(commands: frozenset[str]) -> str:
@@ -217,6 +227,14 @@ def _join_commands(commands: frozenset[str]) -> str:
     if len(names) == 1:
         return names[0]
     return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+    def closeEvent(self, event) -> None:
+        self._poll_timer.stop()
+        close = getattr(self.data_source, "close", None)
+        if callable(close):
+            close()
+        super().closeEvent(event)
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
@@ -232,8 +250,15 @@ def create_app(argv: list[str] | None = None) -> QApplication:
     return app
 
 
-def main() -> int:
-    app = create_app(sys.argv)
-    window = MainWindow()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Rocket League AI training control center")
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="show the static fake demo snapshot without starting a training worker",
+    )
+    args = parser.parse_args(argv)
+    app = create_app([sys.argv[0]])
+    window = MainWindow(data_source=FakeDashboardSource() if args.demo else None)
     window.show()
     return app.exec()
