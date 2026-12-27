@@ -94,6 +94,51 @@ class OpposedEnvironment:
         pass
 
 
+class VersusEnvironment:
+    """A 1v1 game that hands both cars to whoever is driving them.
+
+    The state says which team each car is on, which is how an evaluation tells the
+    side it measures from the side an opponent drives.
+    """
+
+    def __init__(self, *, scoring_team: int | None = 0, length: int = 2) -> None:
+        self.scoring_team = scoring_team
+        self.length = length
+        self.steps = 0
+        self.state = self._fresh_state()
+
+    def _fresh_state(self):
+        return SimpleNamespace(
+            goal_scored=False,
+            scoring_team=None,
+            cars={
+                "blue-0": SimpleNamespace(team_num=0),
+                "orange-0": SimpleNamespace(team_num=1),
+            },
+        )
+
+    def reset(self):
+        self.steps = 0
+        self.state = self._fresh_state()
+        return {"blue-0": [0.0, 0.0], "orange-0": [0.0, 0.0]}
+
+    def step(self, actions):
+        self.steps += 1
+        done = self.steps >= self.length
+        if done and self.scoring_team is not None:
+            self.state.goal_scored = True
+            self.state.scoring_team = self.scoring_team
+        return (
+            {"blue-0": [0.0, 0.0], "orange-0": [0.0, 0.0]},
+            {"blue-0": 1.0, "orange-0": 100.0},
+            {"blue-0": done, "orange-0": done},
+            {"blue-0": False, "orange-0": False},
+        )
+
+    def close(self) -> None:
+        pass
+
+
 class FixedPolicy:
     def __init__(self, action: int = 0) -> None:
         self.action = action
@@ -320,7 +365,7 @@ def test_evaluating_against_spawned_opponents_is_refused(tmp_path) -> None:
         name="demo", environment=EnvironmentConfig(spawn_opponents=True, team_size=1)
     )
 
-    with pytest.raises(EvaluationError, match="spawned opponents"):
+    with pytest.raises(EvaluationError, match="opponent cars"):
         run_evaluation(
             config,
             "ckpt-0001",
@@ -330,14 +375,55 @@ def test_evaluating_against_spawned_opponents_is_refused(tmp_path) -> None:
         )
 
 
-def test_an_opponent_the_engine_cannot_play_is_refused_not_ignored() -> None:
+def test_a_configured_opponent_is_the_checkpoint_to_play_against() -> None:
     from rocket_league_ai.config.models import EvaluationConfig
 
     assert EvaluationConfig().issues() == []
-    problems = EvaluationConfig(opponent="self-play").issues()
+    assert EvaluationConfig().opponent_checkpoint is None
+    assert EvaluationConfig(opponent="none").opponent_checkpoint is None
+    assert EvaluationConfig(opponent="  ").opponent_checkpoint is None
+    assert EvaluationConfig(opponent="ckpt-0002").opponent_checkpoint == "ckpt-0002"
+    assert EvaluationConfig(opponent="ckpt-0002").issues() == []
 
-    assert problems, "a configured opponent that nothing implements must be refused"
-    assert "not implemented" in problems[0]
+
+def test_an_opponent_drives_the_other_side_and_is_not_measured() -> None:
+    learner = FixedPolicy(action=0)
+    opponent = FixedPolicy(action=1)
+
+    summary = evaluate(
+        VersusEnvironment(scoring_team=1),
+        learner,
+        settings(episodes=2),
+        opponent_policy=opponent,
+    )
+
+    assert summary.returns == (2.0, 2.0), "the learner's reward only, never the orange 100.0"
+    assert (summary.goals_for, summary.goals_against) == (0, 2)
+    assert summary.win_rate == 0.0
+    assert learner.calls > 0 and opponent.calls > 0, "both sides were driven"
+
+
+def test_an_opponent_needs_an_environment_that_says_which_team_is_which() -> None:
+    class Anonymous(CountingEnvironment):
+        def reset(self):
+            return {"blue-0": [0.0, 0.0], "orange-0": [0.0, 0.0]}
+
+    with pytest.raises(EvaluationError, match="two teams"):
+        evaluate(Anonymous(), FixedPolicy(), settings(episodes=1), opponent_policy=FixedPolicy())
+
+
+def test_the_opponent_is_recorded_with_the_settings_and_the_environment() -> None:
+    from rocket_league_ai.config.models import EnvironmentConfig
+    from rocket_league_ai.evaluation.evaluator import environment_provenance
+
+    settings_with_opponent = EvaluationSettings(episodes=2, opponent="ckpt-0002")
+
+    assert EvaluationSettings.from_dict(settings_with_opponent.to_dict()) == settings_with_opponent
+    assert settings_with_opponent.to_dict()["opponent"] == "ckpt-0002"
+    assert EvaluationSettings(episodes=1, opponent=" ").issues()
+    provenance = environment_provenance(EnvironmentConfig(), opponent="ckpt-0002")
+    assert provenance["opponent"] == "ckpt-0002"
+    assert provenance["spawn_opponents"] is False
 
 
 def test_a_result_can_be_marked_as_the_best_one(tmp_path) -> None:

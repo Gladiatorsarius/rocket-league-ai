@@ -169,4 +169,13 @@ def test_the_command_line_runs_the_evaluation_module(tmp_path) -> None:
     assert command[command.index("--checkpoint") + 1] == "ckpt-0001"
     assert command[command.index("--episodes") + 1] == "4"
     assert command[command.index("--seed") + 1] == "11"
+    assert "--opponent" not in command, "a solo run does not name an opponent"
+
+
+def test_the_command_line_names_the_opponent(tmp_path) -> None:
+    command = evaluation_command(
+        str(tmp_path / "config.json"), "ckpt-0001", opponent="ckpt-0002", python="/usr/bin/python3"
+    )
+
+    assert command[command.index("--opponent") + 1] == "ckpt-0002"
     assert "evaluation.worker" in describe(command)

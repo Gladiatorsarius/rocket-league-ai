@@ -47,10 +47,11 @@ from rocket_league_ai.gui.widgets.common import card
 from rocket_league_ai.training.metrics import EVALUATION
 
 _METRIC_COLUMNS = ("Metric", "Points", "First", "Last", "Minimum", "Maximum", "Mean")
-_QUEUE_COLUMNS = ("Checkpoint", "Episodes", "Seed", "State")
+_QUEUE_COLUMNS = ("Checkpoint", "Opponent", "Episodes", "Seed", "State")
 _RESULT_COLUMNS = (
     "Checkpoint",
     "Best",
+    "Opponent",
     "Episodes",
     "Win rate",
     "Goals for",
@@ -59,12 +60,16 @@ _RESULT_COLUMNS = (
     "Avg return",
     "Avg length",
     "Seed",
-    "Recorded",
+    "Recorded (UTC)",
 )
 #: How often the page asks the evaluation process what it has said.
 POLL_INTERVAL_MS = 300
 #: Wide enough for a checkpoint's timestamped folder name to read in full.
-_CHECKPOINT_COLUMN_WIDTH = 190
+_CHECKPOINT_COLUMN_WIDTH = 170
+#: What the opponent choice reads when the checkpoint plays alone.
+_NO_OPPONENT = "none"
+#: The opponent's column: narrow, with the whole id in the cell's tooltip.
+_OPPONENT_COLUMN_WIDTH = 120
 
 
 class EvaluationPage(PageScaffold):
@@ -162,6 +167,25 @@ class EvaluationPage(PageScaffold):
         choices.addWidget(self.seed_spin)
         row_layout.addLayout(choices)
 
+        versus = QHBoxLayout()
+        versus.setSpacing(8)
+        self.opponent_combo = QComboBox()
+        self.opponent_combo.setMinimumWidth(220)
+        self.opponent_combo.setToolTip(
+            "A published checkpoint that drives the other cars, frozen at the moment it was "
+            "published. Both sides play the same episodes, so the result is a comparison."
+        )
+        versus.addWidget(QLabel("Opponent"))
+        versus.addWidget(self.opponent_combo, 1)
+        self.opponent_note = QLabel(
+            "Play alone, or pick a checkpoint to play against. Its weights are loaded once and "
+            "nothing is trained on either side."
+        )
+        self.opponent_note.setObjectName("detailCaption")
+        self.opponent_note.setWordWrap(True)
+        row_layout.addLayout(versus)
+        row_layout.addWidget(self.opponent_note)
+
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.start_button = QPushButton("Start evaluation")
@@ -205,6 +229,7 @@ class EvaluationPage(PageScaffold):
                 experiment_root=entry.root,
                 episodes=self.episodes_spin.value(),
                 seed=self.seed_spin.value() if self.seed_checkbox.isChecked() else None,
+                opponent=self._chosen_opponent(),
             )
         except EvaluationServiceError as exc:
             self.show_error(str(exc))
@@ -257,6 +282,11 @@ class EvaluationPage(PageScaffold):
         frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         return frame
 
+    def _chosen_opponent(self) -> str | None:
+        """The checkpoint the run plays against, or None when it plays alone."""
+        chosen = self.opponent_combo.currentText().strip()
+        return None if not chosen or chosen == _NO_OPPONENT else chosen
+
     def _on_add_to_queue(self) -> None:
         self.clear_error()
         checkpoint = self.checkpoint_combo.currentText().strip()
@@ -268,6 +298,7 @@ class EvaluationPage(PageScaffold):
                 checkpoint=checkpoint,
                 episodes=self.episodes_spin.value(),
                 seed=self.seed_spin.value() if self.seed_checkbox.isChecked() else None,
+                opponent=self._chosen_opponent(),
             )
         )
         self._show_queue()
@@ -302,6 +333,7 @@ class EvaluationPage(PageScaffold):
         for row, item in enumerate(queued):
             values = (
                 item.checkpoint,
+                item.opponent or _NO_OPPONENT,
                 str(item.episodes) if item.episodes else "the default",
                 "none" if item.seed is None else str(item.seed),
                 "waiting (not started)" if item in self.pending else item.state,
@@ -417,9 +449,14 @@ class EvaluationPage(PageScaffold):
             header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
             header.resizeSection(0, _CHECKPOINT_COLUMN_WIDTH)
             header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-            header.resizeSection(1, 52)
-            header.setMinimumSectionSize(48)
-            for column in range(2, len(_RESULT_COLUMNS)):
+            header.resizeSection(1, 44)
+            header.setMinimumSectionSize(44)
+            # The opponent is a second timestamped name; it gets a fixed narrow column and
+            # its tooltip carries the whole id, so one more column cannot push the row off
+            # the edge of a narrow window.
+            header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+            header.resizeSection(2, _OPPONENT_COLUMN_WIDTH)
+            for column in range(3, len(_RESULT_COLUMNS)):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.results_table)
 
@@ -458,6 +495,8 @@ class EvaluationPage(PageScaffold):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                if column == 2 and value != _NO_OPPONENT:
+                    item.setToolTip(value)
                 self.results_table.setItem(row, column, item)
         self.mark_best_button.setEnabled(bool(self.results))
         self.clear_best_button.setEnabled(self.best_path is not None)
@@ -542,13 +581,18 @@ class EvaluationPage(PageScaffold):
 
     def _fill_checkpoints(self) -> None:
         previous = self.checkpoint_combo.currentText()
+        previous_opponent = self.opponent_combo.currentText()
         self.checkpoint_combo.clear()
+        self.opponent_combo.clear()
         entry = self.selector.current_entry
         if entry is None:
             return
         view = self.checkpoint_service.load(entry.name)
         usable = [row.id for row in view.rows if row.valid]
         self.checkpoint_combo.addItems(usable)
+        self.opponent_combo.addItems([_NO_OPPONENT, *usable])
+        if previous_opponent in [*usable, _NO_OPPONENT]:
+            self.opponent_combo.setCurrentText(previous_opponent)
         if previous in usable:
             self.checkpoint_combo.setCurrentText(previous)
         elif view.latest_id in usable:
@@ -650,6 +694,7 @@ def _result_values(result: EvaluationResult) -> tuple[str, ...]:
     summary = result.summary
     return (
         result.checkpoint,
+        result.settings.opponent or _NO_OPPONENT,
         str(summary.episodes),
         _format_rate(summary.win_rate),
         _format_count(summary.goals_for),
@@ -663,14 +708,14 @@ def _result_values(result: EvaluationResult) -> tuple[str, ...]:
 
 
 def _format_moment(value: str) -> str:
-    """A recorded moment as a person reads it: the date and the time, in UTC."""
+    """A recorded moment as a person reads it: the date and the time, in UTC (the header says so)."""
     try:
         moment = datetime.fromisoformat(value)
     except ValueError:
         return value
     if moment.tzinfo is not None:
         moment = moment.astimezone(UTC)
-    return moment.strftime("%Y-%m-%d %H:%M UTC")
+    return moment.strftime("%Y-%m-%d %H:%M")
 
 
 def _format_metric(value: float | None) -> str:

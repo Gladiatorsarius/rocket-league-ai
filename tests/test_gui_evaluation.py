@@ -282,9 +282,52 @@ def test_a_recorded_result_shows_its_moment_and_the_full_checkpoint_name(
     qapp.processEvents()
 
     assert page.results_table.item(0, 0).text() == "2026-12-27_18-40-12"
-    assert page.results_table.columnWidth(0) >= 180, "a timestamped name needs room"
-    assert page.results_table.item(0, 10).text() == "2026-12-27 18:40 UTC"
-    assert page.results_table.horizontalHeaderItem(10).text() == "Recorded"
+    assert page.results_table.columnWidth(0) >= 170, "a timestamped name needs room"
+    assert page.results_table.item(0, 11).text() == "2026-12-27 18:40"
+    assert page.results_table.horizontalHeaderItem(11).text() == "Recorded (UTC)"
+    # whether the whole row fits at a given window width is a rendering property: the
+    # screenshot is what checks it, and this test checks the values are there to fit.
+    page.close()
+
+
+def test_the_page_offers_an_opponent_and_records_it(qapp, experiments_root: Path) -> None:
+    """A run can be played against another published checkpoint, and the row says which."""
+    from rocket_league_ai.evaluation.results import (
+        EvaluationResult,
+        EvaluationSettings,
+        EvaluationSummary,
+        ResultStore,
+    )
+
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    store = ResultStore(paths["root"] / "evaluations")
+    store.save(
+        EvaluationResult(
+            checkpoint="ckpt-0001",
+            experiment="baseline",
+            settings=EvaluationSettings(episodes=2, opponent="ckpt-0002"),
+            summary=EvaluationSummary(
+                episodes=2, returns=(1.0, 1.0), lengths=(3, 3), goals_for=1, goals_against=1
+            ),
+            created_at="2026-12-27T10:00:00+00:00",
+        )
+    )
+
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+    page.selector.combo.setCurrentText("baseline")
+    qapp.processEvents()
+
+    assert page.opponent_combo.itemText(0) == "none", "playing alone is the default"
+    assert page._chosen_opponent() is None
+    # where the combo's checkpoints come from is another test's business
+    page.opponent_combo.addItem("ckpt-0001")
+    page.opponent_combo.setCurrentText("ckpt-0001")
+    assert page._chosen_opponent() == "ckpt-0001"
+
+    assert page.results_table.rowCount() == 1
+    assert page.results_table.item(0, 2).text() == "ckpt-0002", "the row names the opponent"
     page.close()
 
 
@@ -311,8 +354,9 @@ def test_several_checkpoints_can_be_queued_and_cleared(qapp, experiments_root: P
 
     assert page.queue_table.rowCount() == 2
     assert "2 queued" in page.queue_label.text()
-    assert page.queue_table.item(0, 3).text() == "waiting (not started)"
-    assert page.queue_table.item(1, 2).text() == "7"
+    assert page.queue_table.item(0, 1).text() == "none", "no opponent unless one is chosen"
+    assert page.queue_table.item(0, 4).text() == "waiting (not started)"
+    assert page.queue_table.item(1, 3).text() == "7"
     assert page.start_queue_button.isEnabled()
 
     page._on_clear_queue()

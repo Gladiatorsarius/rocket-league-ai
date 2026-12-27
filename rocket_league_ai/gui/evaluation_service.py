@@ -60,6 +60,8 @@ class QueuedRun:
     checkpoint: str
     episodes: int | None = None
     seed: int | None = None
+    #: The checkpoint this one plays against, or None to play alone.
+    opponent: str | None = None
     #: waiting, running, finished, cancelled or failed.
     state: str = "waiting"
     message: str = ""
@@ -168,6 +170,7 @@ class EvaluationService:
                 experiment_root=str(self._experiment_root),
                 episodes=item.episodes,
                 seed=item.seed,
+                opponent=item.opponent,
                 python=self._python,
             )
             try:
@@ -210,6 +213,7 @@ class EvaluationService:
         experiment_root: str | Path,
         episodes: int | None = None,
         seed: int | None = None,
+        opponent: str | None = None,
         arguments: Sequence[str] | None = None,
     ) -> EvaluationProgress:
         """Run one evaluation now, or refuse because one is already running.
@@ -228,7 +232,15 @@ class EvaluationService:
                 )
             self._config_path = Path(config_path)
             self._experiment_root = Path(experiment_root)
-            self._queue.insert(0, QueuedRun(checkpoint=checkpoint, episodes=episodes, seed=seed))
+            self._queue.insert(
+                0,
+                QueuedRun(
+                    checkpoint=checkpoint,
+                    episodes=episodes,
+                    seed=seed,
+                    opponent=(opponent or "").strip() or None,
+                ),
+            )
         self._advance()
         return self.progress()
 
