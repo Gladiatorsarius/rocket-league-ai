@@ -226,44 +226,45 @@ def build_metrics_logger() -> Any:
     return PPOMetricsLogger()
 
 
-def _experience_buffer_class() -> type:
-    """The library's experience buffer, without pinned memory on a CPU-only machine.
+#: Set once the library's tensor buffers have been made CPU-safe.
+_BUFFERS_PATCHED = False
 
-    The library pins the memory of its CPU tensor buffers, and pinned memory needs
-    a CUDA driver: on a machine without one the first append fails. Pinning only
-    speeds up a copy to a GPU, so leaving it off changes nothing that is learned.
+
+def _buffers_need_no_pinning() -> None:
+    """Stop the library pinning its CPU tensor buffers on a machine with no GPU.
+
+    The library pins the memory of every CPU tensor buffer it builds, in
+    ``load``, in ``clear`` (which runs after each learn) and when it reads a
+    buffer back from a checkpoint. Pinned memory needs a CUDA driver, so on a
+    machine without one the first append fails. Pinning only speeds up a copy to
+    a GPU, so leaving it off changes nothing that is learned. The library passes
+    it by keyword everywhere it builds a buffer.
     """
-    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
+    global _BUFFERS_PATCHED
+    if _BUFFERS_PATCHED:
+        return
+    import torch
+    from rlgym_learn_algos.util.circular_buffers import TensorCircularBuffer
 
-    class CpuExperienceBuffer(ExperienceBuffer):
-        def load(self, config: Any) -> None:
-            super().load(config)
-            self._unpin()
+    _BUFFERS_PATCHED = True
+    if torch.cuda.is_available():
+        return
+    original = TensorCircularBuffer.__init__
 
-        def _load_from_checkpoint(self) -> None:
-            super()._load_from_checkpoint()
-            self._unpin()
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs["pin_memory"] = False
+        original(self, *args, **kwargs)
 
-        def clear(self) -> None:
-            # The buffer is cleared after every learn, and the library's clear
-            # builds the three tensor buffers again, pinned.
-            super().clear()
-            self._unpin()
-
-        def _unpin(self) -> None:
-            for name in ("log_probs", "values", "advantages"):
-                buffer = getattr(self, name, None)
-                if buffer is not None:
-                    buffer.pin_memory = False
-
-    return CpuExperienceBuffer
+    TensorCircularBuffer.__init__ = __init__  # type: ignore[method-assign]
 
 
 def build_experience_buffer() -> Any:
     """The buffer the learner collects trajectories into, over GAE."""
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
     from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessor
 
-    return _experience_buffer_class()(GAETrajectoryProcessor())
+    _buffers_need_no_pinning()
+    return ExperienceBuffer(GAETrajectoryProcessor())
 
 
 def trajectory_processor_config(config: ExperimentConfig) -> Any:

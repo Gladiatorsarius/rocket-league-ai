@@ -54,5 +54,7 @@ def run_command(
 
 
 def describe(command: Sequence[str]) -> str:
-    """The command as a person would type it, for a log line."""
-    return " ".join(command)
+    """The command as a person would type it, quoted so a path with spaces is clear."""
+    import shlex
+
+    return shlex.join(command)

@@ -137,3 +137,27 @@ def test_a_controller_that_has_not_loaded_has_no_checkpoint_folder(tmp_path) -> 
 
     with pytest.raises(ControllerError, match="not been loaded"):
         checkpoint_folder(controller)
+
+
+def test_a_checkpoint_with_samples_can_be_resumed_without_a_gpu(tmp_path) -> None:
+    """The buffer is read back with its samples, and pinning them needs a driver."""
+    write_networks(tmp_path)
+    config = config_for(tmp_path)
+    obs_space, action_space = spaces()
+
+    first = build_agent_controller(config)
+    first.set_space_types({0: {"blue-0": (obs_space, action_space)}})
+    load_agent_controller(first, load_config(config, tmp_path))
+    buffer = first.experience_buffer
+    buffer.log_probs.append(torch.zeros(4, 1))
+    buffer.values.append(torch.zeros(4, 1))
+    buffer.advantages.append(torch.zeros(4, 1))
+    save_agent_controller(first)
+    checkpoint = sorted(Path(checkpoint_folder(first)).iterdir())[-1]
+
+    resumed = build_agent_controller(config)
+    resumed.set_space_types({0: {"blue-0": (obs_space, action_space)}})
+    load_agent_controller(resumed, load_config(config, tmp_path, resume_from=str(checkpoint)))
+
+    assert resumed.experience_buffer.log_probs.length == 4, "the samples came back with the checkpoint"
+    assert resumed.experience_buffer.log_probs.pin_memory is False

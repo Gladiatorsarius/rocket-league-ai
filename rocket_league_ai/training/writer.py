@@ -41,7 +41,12 @@ def config_digest(experiment: ExperimentConfig) -> str:
 
 
 def library_versions() -> dict[str, str]:
-    """The versions of the packages a checkpoint has to be read back with."""
+    """The versions of the packages a checkpoint has to be read back with.
+
+    This package usually runs from a checkout, where it has no installed version,
+    so its commit is recorded instead. A package that cannot be identified at all
+    is left out rather than guessed.
+    """
     from importlib.metadata import PackageNotFoundError, version
 
     found: dict[str, str] = {}
@@ -50,7 +55,25 @@ def library_versions() -> dict[str, str]:
             found[package] = version(package)
         except PackageNotFoundError:
             continue
+    found.setdefault("rocket_league_ai", _source_commit() or "source")
     return found
+
+
+def _source_commit() -> str:
+    """The commit this checkout is at, or an empty string when there is none."""
+    import subprocess
+
+    source = Path(__file__).resolve().parent.parent
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(source), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def architecture_of(experiment: ExperimentConfig, spaces: EnvironmentSpaces) -> Architecture:
@@ -118,6 +141,11 @@ class RunCheckpointWriter:
         with open(temporary, "rb") as handle:
             os.fsync(handle.fileno())
         os.replace(temporary, folder / METADATA_FILE)
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
         return CheckpointRef(id=folder.name, path=str(folder))
 
     def metadata(self, checkpoint_id: str) -> CheckpointMetadata:
