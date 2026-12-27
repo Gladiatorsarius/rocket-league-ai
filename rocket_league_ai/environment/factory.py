@@ -66,8 +66,13 @@ def _require_rlgym() -> dict[str, Any]:
     }
 
 
-def build_env(config: EnvironmentConfig, reward_fn: Any) -> Any:
-    """Build the RLGym environment the configuration describes."""
+def build_env(config: EnvironmentConfig, reward_fn: Any, *, renderer: Any = None) -> Any:
+    """Build the RLGym environment the configuration describes.
+
+    ``renderer`` is passed straight to RLGym. The observer uses it to attach its
+    own viewer after the snapshot has been validated; everything else leaves it
+    unset.
+    """
     pieces = _require_rlgym()
     if config.obs_builder != "default_obs":
         raise EnvironmentError(f"unknown observation builder {config.obs_builder!r}")
@@ -94,6 +99,7 @@ def build_env(config: EnvironmentConfig, reward_fn: Any) -> Any:
         transition_engine=pieces["RocketSimEngine"](rlbot_delay=True),
         termination_cond=pieces["GoalCondition"](),
         truncation_cond=truncation,
+        renderer=renderer,
     )
 
 
