@@ -222,8 +222,11 @@ def windows(qapp):
 
 
 def test_source_reports_not_ready_until_the_worker_speaks(qapp, windows):
+    # A worker that never speaks. The ready window is long here and closed by hand below,
+    # so the test says what the source does rather than how fast the machine built a window:
+    # a short window raced the setup on a loaded CI runner and failed once in a while.
     source = WorkerProcessSource(
-        worker_command=[sys.executable, "-c", "import time; time.sleep(5)"], ready_timeout=0.5
+        worker_command=[sys.executable, "-c", "import time; time.sleep(5)"], ready_timeout=30.0
     )
     started = time.monotonic()
     window = windows(source)
@@ -233,6 +236,7 @@ def test_source_reports_not_ready_until_the_worker_speaks(qapp, windows):
         source.snapshot()
     assert not window.dashboard.action_start.isEnabled()
 
+    source.ready_timeout = 0.0
     assert _wait_until(qapp, lambda: isinstance(window.last_refresh_error, RuntimeError), timeout=3)
     assert "did not report within" in str(window.last_refresh_error)
     assert window.dashboard.error_banner.isVisible()
