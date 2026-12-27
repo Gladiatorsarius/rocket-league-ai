@@ -409,3 +409,45 @@ def _snapshot_failed(source: WorkerProcessSource) -> bool:
     except RuntimeError:
         return True
     return False
+
+
+def test_the_real_worker_reports_only_measured_numbers():
+    from io import StringIO
+
+    from rocket_league_ai.communication.protocol import Command, WorkerStatus, decode_stats, encode_command
+    from rocket_league_ai.training.worker import RealTrainingWorker
+
+    class FakeTrainer:
+        def __init__(self) -> None:
+            self.iteration = 0
+            self.started = False
+            self.stopped = False
+
+        def start(self) -> None:
+            self.started = True
+
+        def stop(self) -> None:
+            self.stopped = True
+
+        def run(self, max_iterations=None) -> int:
+            self.iteration += 1
+            return 1
+
+    trainer = FakeTrainer()
+    worker = RealTrainingWorker(
+        trainer,
+        target_iterations=2,
+        environment_steps=lambda: trainer.iteration * 10,
+        average_reward=lambda: None,
+        environments=1,
+    )
+    output = StringIO()
+
+    worker.run(input_stream=StringIO(encode_command(Command.START)), output_stream=output)
+
+    updates = [decode_stats(line) for line in output.getvalue().splitlines() if line.strip()]
+    assert updates[0].stats.status is WorkerStatus.STOPPED
+    assert updates[0].stats.average_training_reward is None, "nothing has been measured yet"
+    assert updates[-1].stats.status is WorkerStatus.COMPLETED
+    assert updates[-1].stats.total_environment_steps == 20
+    assert trainer.started

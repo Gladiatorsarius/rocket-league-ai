@@ -73,7 +73,20 @@ def _source_commit() -> str:
         )
     except OSError:
         return ""
-    return result.stdout.strip() if result.returncode == 0 else ""
+    if result.returncode != 0:
+        return ""
+    commit = result.stdout.strip()
+    try:
+        status = subprocess.run(
+            ["git", "-C", str(source), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return commit
+    # A checkout with uncommitted changes is not the commit it names.
+    return f"{commit}+" if status.returncode == 0 and status.stdout.strip() else commit
 
 
 def architecture_of(experiment: ExperimentConfig, spaces: EnvironmentSpaces) -> Architecture:

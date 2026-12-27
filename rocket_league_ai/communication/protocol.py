@@ -47,7 +47,8 @@ class TrainingStats:
     elapsed_seconds: float
     eta_seconds: float | None
     steps_per_second: float
-    average_training_reward: float
+    #: Absent until the learner has measured one; never a stand-in zero.
+    average_training_reward: float | None
     parallel_environments: int
 
 
@@ -192,8 +193,10 @@ def decode_stats(line: str) -> StatsUpdate:
         steps_per_second=_require_number(
             raw_stats.get("steps_per_second"), "steps_per_second", non_negative=True
         ),
-        average_training_reward=_require_number(
-            raw_stats.get("average_training_reward"), "average_training_reward"
+        average_training_reward=(
+            None
+            if raw_stats.get("average_training_reward") is None
+            else _require_number(raw_stats.get("average_training_reward"), "average_training_reward")
         ),
         parallel_environments=_require_int(
             raw_stats.get("parallel_environments"), "parallel_environments"

@@ -647,7 +647,11 @@ class DashboardPage(QWidget):
         self.episodes_card.set_metric(f"{snapshot.total_episodes:,}", "Completed training episodes")
         self.throughput_card.set_metric(f"{snapshot.steps_per_second:,.1f}", "Environment steps per second")
         self.environments_card.set_metric(f"{snapshot.parallel_environments:,}", "Parallel RLGym environments")
-        self.reward_card.set_metric(f"{snapshot.average_training_reward:.3f}", "Recent training average")
+        reward = snapshot.average_training_reward
+        if reward is None:
+            self.reward_card.set_metric("—", "No reward measured yet")
+        else:
+            self.reward_card.set_metric(f"{reward:.3f}", "Recent training average")
 
     def _update_reward_chart(self, snapshot: DashboardSnapshot) -> None:
         points = [(point.iteration, point.average_reward) for point in snapshot.reward_history]

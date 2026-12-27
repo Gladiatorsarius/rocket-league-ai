@@ -142,7 +142,8 @@ class DashboardSnapshot:
     eta_seconds: float | None
     steps_per_second: float
     parallel_environments: int
-    average_training_reward: float
+    #: Absent until a run has measured one; never a stand-in zero.
+    average_training_reward: float | None
     reward_history: tuple[RewardPoint, ...]
     latest_checkpoint: CheckpointSummary | None
     best_checkpoint: CheckpointSummary | None
