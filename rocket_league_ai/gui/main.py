@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QCloseEvent
@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
+from rocket_league_ai.gui.on_demand import OnDemandTrainingSource
 from rocket_league_ai.gui.pages.analytics import AnalyticsPage
 from rocket_league_ai.gui.pages.checkpoints import CheckpointsPage
 from rocket_league_ai.gui.pages.configuration import ConfigurationPage
@@ -38,7 +39,6 @@ from rocket_league_ai.gui.services import ExperimentRepository, LogService
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
 from rocket_league_ai.observer.service import ObserverProcessService
-from rocket_league_ai.training.process_source import WorkerProcessSource
 
 ALL_COMMANDS = frozenset({"start", "pause", "resume", "stop"})
 VIEWER_PAGE = "Simulation Viewer / RLViser"
@@ -73,10 +73,14 @@ class MainWindow(QMainWindow):
         observer_service: ObserverProcessService | None = None,
     ) -> None:
         super().__init__()
-        self.data_source: DashboardDataSource = (
-            data_source if data_source is not None else WorkerProcessSource()
-        )
         self.experiments_root = Path(experiments_root) if experiments_root is not None else Path("experiments")
+        self.repository = ExperimentRepository(self.experiments_root)
+        self.selected_experiment: str | None = None
+        self.data_source: DashboardDataSource = (
+            data_source
+            if data_source is not None
+            else OnDemandTrainingSource(self._start_selected_experiment)
+        )
         self.observer_service = observer_service if observer_service is not None else ObserverProcessService()
         self.last_refresh_error: Exception | None = None
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -107,13 +111,17 @@ class MainWindow(QMainWindow):
         self.dashboard.open_logs_requested.connect(lambda: self.show_page("Logs and Diagnostics"))
         self.pages_stack.addWidget(self.dashboard)
 
-        repository = ExperimentRepository(self.experiments_root)
+        repository = self.repository
         self.configuration_page = ConfigurationPage(repository)
         self.experiments_page = ExperimentsPage(repository)
         self.logs_page = LogsPage(LogService(self.experiments_root))
         self.models_page = ModelsPage(repository)
         self.rewards_page = RewardsPage(repository)
         self.training_page = TrainingPage(repository, self.data_source)
+        self.training_page.selector.selection_changed.connect(self._select_experiment)
+        # The selector already shows an experiment, so that is the one Start trains.
+        preselected = self.training_page.selector.current_entry
+        self.selected_experiment = preselected.name if preselected is not None else None
         self.analytics_page = AnalyticsPage(repository)
         self.checkpoints_page = CheckpointsPage(repository)
         self.evaluation_page = EvaluationPage(repository)
@@ -328,6 +336,19 @@ class MainWindow(QMainWindow):
             self._show_status(f"{label} failed: {exc}", 10000)
             return
         self._show_status(f"{label} command sent to the training worker.", 6000)
+
+    def _select_experiment(self, name: str) -> None:
+        """Remember which experiment the Start control would train."""
+        self.selected_experiment = name or None
+
+    def _start_selected_experiment(self) -> Any:
+        """Build the real source for the selected experiment, when Start is pressed."""
+        from rocket_league_ai.gui.services import ServiceError, training_source
+
+        entry = self.repository.entry(self.selected_experiment) if self.selected_experiment else None
+        if entry is None:
+            raise ServiceError("select an experiment before starting training")
+        return training_source(entry, processes=1)
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
         self._poll_timer.stop()

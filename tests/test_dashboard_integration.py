@@ -623,11 +623,15 @@ def test_a_real_run_source_is_built_from_an_experiment(tmp_path, monkeypatch) ->
 
     started: dict[str, object] = {}
 
-    def fake_popen(command, **kwargs):
-        started["command"] = list(command)
+    def fake_for_real_run(config_path, **kwargs):
+        started["config"] = config_path
+        started["kwargs"] = kwargs
         raise ServiceError("the test does not start a real worker")
 
-    monkeypatch.setattr("rocket_league_ai.training.process_source.subprocess.Popen", fake_popen)
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run",
+        staticmethod(fake_for_real_run),
+    )
     experiments = tmp_path / "experiments"
     (experiments / "demo").mkdir(parents=True)
     save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
@@ -636,7 +640,72 @@ def test_a_real_run_source_is_built_from_an_experiment(tmp_path, monkeypatch) ->
     with pytest.raises(ServiceError):
         training_source(entry, processes=2, iterations=10)
 
-    command = started["command"]
-    assert command[1:4] == ["-m", "rocket_league_ai.training.worker", "--real"]
-    assert command[command.index("--processes") + 1] == "2"
-    assert command[command.index("--target-iterations") + 1] == "10"
+    assert str(started["config"]).endswith("demo/config.json")
+    assert started["kwargs"]["processes"] == 2
+    assert started["kwargs"]["iterations"] == 10
+    assert started["kwargs"]["experiment_name"] == "demo"
+
+
+def test_launching_the_app_starts_no_training_run(qapp, tmp_path, monkeypatch) -> None:
+    """A window is built, nothing is spawned, and the pages say so."""
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the app must not start a training run by itself")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run", forbidden
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+
+    window = MainWindow(experiments_root=experiments)
+    window.show()
+    qapp.processEvents()
+    window.refresh_dashboard()
+    qapp.processEvents()
+
+    snapshot = window.data_source.snapshot()
+    assert snapshot.training_status.value == "idle"
+    assert snapshot.average_training_reward is None
+    assert any("No run has been started" in event.message for event in snapshot.recent_events)
+    assert window.data_source.running is False
+    window.close()
+
+
+def test_the_start_control_starts_the_selected_experiment(qapp, tmp_path, monkeypatch) -> None:
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+    from rocket_league_ai.gui.services import ServiceError
+
+    started: dict[str, object] = {}
+
+    def fake_for_real_run(config_path, **kwargs):
+        started["config"] = config_path
+        started["kwargs"] = kwargs
+        raise ServiceError("the test does not start a real worker")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run",
+        staticmethod(fake_for_real_run),
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+
+    window = MainWindow(experiments_root=experiments)
+    window.show()
+    qapp.processEvents()
+    window.training_page.selector.combo.setCurrentText("demo")
+    qapp.processEvents()
+
+    with pytest.raises(ServiceError):
+        window.data_source.send_command("start")
+
+    assert str(started["config"]).endswith("demo/config.json")
+    assert started["kwargs"]["experiment_name"] == "demo"
+    window.close()
