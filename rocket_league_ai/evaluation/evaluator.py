@@ -40,12 +40,15 @@ def run_evaluation(
     settings: EvaluationSettings | None = None,
     environment: Any = None,
     policy: Any = None,
+    on_episode: Any = None,
+    should_stop: Any = None,
 ) -> EvaluationResult:
     """Evaluate one checkpoint without training it.
 
     ``environment`` and ``policy`` are only passed in tests, where the simulation
     and the actor are stood in for; a real run builds both from the experiment and
-    the checkpoint.
+    the checkpoint. ``on_episode`` and ``should_stop`` are the evaluation process's
+    progress and cancel hooks; a cancelled run raises before anything is recorded.
     """
     from rocket_league_ai.environment.factory import build_env
     from rocket_league_ai.observer.policy import SnapshotPolicy
@@ -84,7 +87,13 @@ def run_evaluation(
             built_policy = SnapshotPolicy.from_snapshot(
                 config, metadata, probe_spaces(built_environment)
             )
-        summary = evaluate(built_environment, built_policy, settings)
+        summary = evaluate(
+            built_environment,
+            built_policy,
+            settings,
+            on_episode=on_episode,
+            should_stop=should_stop,
+        )
     finally:
         if environment is None and built_environment is not None:
             close = getattr(built_environment, "close", None)

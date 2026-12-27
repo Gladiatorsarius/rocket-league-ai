@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -35,6 +35,10 @@ EVALUATION_LIBRARIES = (
 
 class EvaluationError(RuntimeError):
     """An evaluation cannot run or cannot be recorded."""
+
+
+class EvaluationCancelled(EvaluationError):
+    """Someone stopped the evaluation before it finished its episodes."""
 
 
 def utc_now() -> str:
@@ -254,8 +258,19 @@ def evaluate(
     settings: EvaluationSettings,
     *,
     max_steps_per_episode: int = 20_000,
+    on_episode: Callable[[int, EvaluationSummary], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> EvaluationSummary:
-    """Play the settings' episodes and measure them. Nothing is learned here."""
+    """Play the settings' episodes and measure them. Nothing is learned here.
+
+    Episodes are played one after another in this process, and the seed is applied
+    to the process-wide random generators, so two evaluations must not share a
+    process: run each one in its own (the evaluation worker does).
+
+    ``on_episode`` hears how far the run has got after each episode, and
+    ``should_stop`` is asked between episodes: an evaluation someone cancelled
+    raises ``EvaluationCancelled`` instead of returning a half-measured result.
+    """
     problems = settings.issues()
     if problems:
         raise EvaluationError("; ".join(problems))
@@ -294,6 +309,22 @@ def evaluate(
                     else:
                         goals_against += 1
             observations = environment.reset()
+            if on_episode is not None:
+                on_episode(
+                    len(returns),
+                    EvaluationSummary(
+                        episodes=settings.episodes,
+                        returns=tuple(returns),
+                        lengths=tuple(lengths),
+                        goals_for=goals_for if goals_measured else None,
+                        goals_against=goals_against if goals_measured else None,
+                    ),
+                )
+            if should_stop is not None and should_stop():
+                raise EvaluationCancelled(
+                    f"the evaluation was cancelled after {len(returns)} of "
+                    f"{settings.episodes} episodes"
+                )
 
     return EvaluationSummary(
         episodes=settings.episodes,
