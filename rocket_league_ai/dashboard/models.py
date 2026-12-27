@@ -161,6 +161,10 @@ class DashboardSnapshot:
     demo_sections: tuple[str, ...] = ()
 
 
+class SourceNotReady(RuntimeError):
+    """Raised while a live source has not produced its first snapshot yet."""
+
+
 class DashboardDataSource(Protocol):
     """Everything the GUI is allowed to assume about a dashboard source."""
 
