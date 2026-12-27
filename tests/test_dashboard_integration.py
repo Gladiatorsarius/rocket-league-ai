@@ -308,9 +308,11 @@ def test_dashboard_controls_refresh_and_navigation(qapp, make_window):
 
     dashboard.open_viewer_button.click()
     assert window.current_page_name == "Simulation Viewer / RLViser"
-    assert "Not implemented in this milestone" in "\n".join(
-        visible_label_texts(window.placeholder_pages["Simulation Viewer / RLViser"])
-    )
+    # The viewer page is implemented now, so it is a real page rather than a
+    # placeholder; it still has to be honest about having no experiment open.
+    assert "Simulation Viewer / RLViser" not in window.placeholder_pages
+    assert window.viewer.experiment_label.text() == "No experiment open"
+    assert window.viewer.availability_badge.text() == "No experiment"
 
     window.nav_buttons["Rewards"].click()
     assert window.current_page_name == "Rewards"
@@ -590,3 +592,25 @@ def test_demo_events_are_marked_and_rendered_as_plain_text(qapp, make_window):
     messages = dashboard.findChildren(QLabel, "eventMessage")
     assert all(message.textFormat() == Qt.TextFormat.PlainText for message in messages)
     assert {message.text() for message in messages} == {"live worker event", "<b>template</b> event"}
+
+
+def test_the_window_builds_every_page_in_nav_order(qapp, make_window):
+    """Every sidebar entry owns a real page in the stack, the viewer included.
+
+    The sidebar and the stack are built from the same tuple, so a page that is
+    registered in one and not the other would put every later page at the wrong
+    index. This pins the whole list rather than one page.
+    """
+    window = make_window(FakeDashboardSource())
+
+    assert tuple(window.nav_buttons) == PAGE_NAMES
+    assert window.pages_stack.count() == len(PAGE_NAMES)
+    for index, name in enumerate(PAGE_NAMES):
+        assert window.pages_stack.widget(index) is not None, name
+
+    # Only the lane that has not landed yet is still a placeholder; the viewer is
+    # a real page and sits at its own slot.
+    assert set(window.placeholder_pages) == {"Play vs AI / RLBot"}
+    viewer_index = PAGE_NAMES.index("Simulation Viewer / RLViser")
+    assert window.pages_stack.widget(viewer_index) is window.viewer
+    assert "Simulation Viewer / RLViser" not in window.placeholder_pages

@@ -17,13 +17,12 @@ import importlib.util
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from rocket_league_ai.ai.registry import NetworkEntry, build_network, discover_networks
 from rocket_league_ai.config.io import ConfigError, load_config
 from rocket_league_ai.config.models import ExperimentConfig
 from rocket_league_ai.integrations.rlbot_adapter import (
@@ -35,6 +34,10 @@ from rocket_league_ai.integrations.rlbot_adapter import (
     controller_for,
     spaces_for,
 )
+from rocket_league_ai.observer.policy import SnapshotError
+from rocket_league_ai.observer.policy import SnapshotPolicy as ObserverSnapshotPolicy
+from rocket_league_ai.observer.snapshot import CheckpointError, CheckpointMetadata, read_metadata
+from rocket_league_ai.observer.snapshot import resolve_checkpoint as resolve_checkpoint_metadata
 
 MINIMUM_RLBOT = (1, 68, 0)
 EXCLUSIVE_MAXIMUM_RLBOT = (2, 0, 0)
@@ -54,8 +57,13 @@ class RLBotVersionMismatch(RuntimeError):
     """rlbot is installed but not the version or API this agent is written against."""
 
 
-class CheckpointIncompatible(RuntimeError):
-    """A checkpoint cannot be played by this adapter."""
+class CheckpointIncompatible(CheckpointError, SnapshotError):
+    """A checkpoint cannot be played by this adapter.
+
+    It subclasses the observer's checkpoint and snapshot errors, so a caller that
+    catches either of those also catches this one: there is one reader and one set
+    of error types for the whole project.
+    """
 
 
 @dataclass(frozen=True)
@@ -170,160 +178,16 @@ def require_rlbot() -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class Architecture:
-    """What a snapshot was trained as, as far as the adapter needs to know."""
-
-    actor: str
-    obs_dim: int
-    action_dim: int
-    action_space: str = "discrete"
-
-    @classmethod
-    def from_metadata(cls, raw: Any, path: Path) -> Architecture:
-        if isinstance(raw, str):
-            raise CheckpointIncompatible(
-                f"{path}: architecture names only {raw!r}, which does not say what observation and action "
-                f"dimensions it was trained for. {ARCHITECTURE_SHAPE}"
-            )
-        if not isinstance(raw, dict):
-            raise CheckpointIncompatible(
-                f"{path}: architecture is {type(raw).__name__}, not an object. {ARCHITECTURE_SHAPE}"
-            )
-        missing = [key for key in ("actor", "obs_dim", "action_dim") if key not in raw]
-        if missing:
-            raise CheckpointIncompatible(f"{path}: architecture is missing {', '.join(missing)}. {ARCHITECTURE_SHAPE}")
-        actor = raw["actor"]
-        if not isinstance(actor, str) or not actor.strip():
-            raise CheckpointIncompatible(
-                f"{path}: architecture.actor must be the registry key of build_actor. {ARCHITECTURE_SHAPE}"
-            )
-        for key in ("obs_dim", "action_dim"):
-            value = raw[key]
-            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-                raise CheckpointIncompatible(
-                    f"{path}: architecture.{key} must be a positive integer, not {value!r}"
-                )
-        action_space = str(raw.get("action_space", "discrete"))
-        return Architecture(
-            actor=actor,
-            obs_dim=int(raw["obs_dim"]),
-            action_dim=int(raw["action_dim"]),
-            action_space=action_space,
-        )
-
-
-@dataclass(frozen=True)
-class SnapshotMetadata:
-    """The validated contents of a checkpoint's metadata.json."""
-
-    id: str
-    path: Path
-    architecture: Architecture
-    iteration: int | None = None
-    experiment: str | None = None
-
-    @classmethod
-    def read(cls, checkpoint_dir: Path) -> SnapshotMetadata:
-        import json
-
-        metadata_path = checkpoint_dir / "metadata.json"
-        if not checkpoint_dir.is_dir():
-            raise CheckpointIncompatible(f"checkpoint directory {checkpoint_dir} does not exist")
-        if not metadata_path.is_file():
-            raise CheckpointIncompatible(f"checkpoint {checkpoint_dir.name} has no metadata.json")
-        try:
-            raw = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise CheckpointIncompatible(f"cannot read {metadata_path}: {exc}") from exc
-        if not isinstance(raw, dict):
-            raise CheckpointIncompatible(f"{metadata_path} does not contain an object")
-        identifier = raw.get("id")
-        if not isinstance(identifier, str) or not identifier:
-            raise CheckpointIncompatible(f"{metadata_path} has no checkpoint id")
-        if identifier != checkpoint_dir.name:
-            raise CheckpointIncompatible(
-                f"{metadata_path} says id {identifier!r} but it sits in {checkpoint_dir.name!r}; "
-                "the checkpoint directory was moved or renamed"
-            )
-        iteration = raw.get("iteration")
-        experiment = raw.get("experiment")
-        return SnapshotMetadata(
-            id=identifier,
-            path=checkpoint_dir,
-            architecture=Architecture.from_metadata(raw.get("architecture"), metadata_path),
-            iteration=int(iteration) if isinstance(iteration, int) and not isinstance(iteration, bool) else None,
-            experiment=experiment if isinstance(experiment, str) else None,
-        )
-
-
-def resolve_checkpoint(checkpoints_dir: Path, checkpoint_id: str | None = None) -> Path:
-    """The published checkpoint directory to play.
-
-    No id means the newest published one, from LATEST. A publication in progress
-    lives in a .tmp- directory and is never read.
-    """
-    if checkpoint_id and checkpoint_id != "LATEST":
-        candidate = checkpoints_dir / checkpoint_id
-        if not candidate.is_dir():
-            raise CheckpointIncompatible(f"checkpoint {checkpoint_id!r} is not in {checkpoints_dir}")
-        return candidate
-    latest = checkpoints_dir / "LATEST"
-    if not latest.is_file():
-        raise CheckpointIncompatible(
-            f"{checkpoints_dir} has no LATEST file, so no checkpoint has been published yet"
-        )
-    try:
-        identifier = latest.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise CheckpointIncompatible(f"cannot read {latest}: {exc}") from exc
-    if not identifier:
-        raise CheckpointIncompatible(f"{latest} is empty")
-    if identifier.startswith(".tmp-"):
-        raise CheckpointIncompatible(f"{latest} points at the unpublished {identifier!r}")
-    candidate = checkpoints_dir / identifier
-    if not candidate.is_dir():
-        raise CheckpointIncompatible(f"{latest} points at {identifier!r}, which is not a directory")
-    return candidate
-
-
-def _state_dict(path: Path) -> dict[str, Any]:
-    import torch
-
-    try:
-        payload = torch.load(path, map_location="cpu", weights_only=True)
-    except Exception as exc:
-        raise CheckpointIncompatible(
-            f"cannot load {path}: {exc}. snapshot.pt must hold a state dict of tensors, not a pickled module"
-        ) from exc
-    if isinstance(payload, dict) and "actor" in payload and isinstance(payload["actor"], dict):
-        payload = payload["actor"]
-    if not isinstance(payload, dict) or not payload:
-        raise CheckpointIncompatible(f"{path} does not contain a state dict")
-    if not all(isinstance(value, torch.Tensor) for value in payload.values()):
-        raise CheckpointIncompatible(f"{path} contains something other than tensors, so it is not a state dict")
-    return payload
-
-
-def _find_actor(config: ExperimentConfig, key: str) -> NetworkEntry:
-    entries = discover_networks(config.networks.search_paths)
-    actors = [entry for entry in entries if entry.role == "actor"]
-    for entry in actors:
-        if entry.key == key:
-            return entry
-    available = ", ".join(entry.key for entry in actors) or "none"
-    raise CheckpointIncompatible(
-        f"the snapshot was trained with actor {key!r}, which is not in the network search paths "
-        f"{list(config.networks.search_paths)}; registered actors: {available}. "
-        "Point networks.search_paths at the directory holding the implementation the checkpoint names"
-    )
-
-
-@dataclass(frozen=True)
 class LoadedSnapshot:
-    """A snapshot rebuilt as a network, ready to act."""
+    """A snapshot rebuilt as a network, ready to act.
 
-    metadata: SnapshotMetadata
-    network: Any
+    The reading, the metadata validation and the policy come from
+    ``rocket_league_ai.observer``; this only adds what RLBot needs - the adapter's
+    spaces and an integer action index.
+    """
+
+    metadata: CheckpointMetadata
+    policy: ObserverSnapshotPolicy
     spaces: AdapterSpaces
 
     @property
@@ -332,18 +196,23 @@ class LoadedSnapshot:
 
     def act(self, observation: np.ndarray) -> int:
         """The action index the snapshot chooses for one observation."""
-        import torch
+        action = np.asarray(self.policy.act(observation)).reshape(-1)
+        if action.shape[0] < 1:
+            raise DimensionMismatch("the snapshot produced no action")
+        return int(action[0])
 
-        with torch.no_grad():
-            tensor = torch.as_tensor(np.asarray(observation, dtype=np.float32)).reshape(1, -1)
-            output = self.network(tensor)
-            values = np.asarray(output).reshape(-1)
-        if values.shape[0] != self.spaces.action_dim:
-            raise DimensionMismatch(
-                f"the snapshot produced {values.shape[0]} action values but its action space has "
-                f"{self.spaces.action_dim}"
-            )
-        return int(np.argmax(values))
+
+def resolve_checkpoint(checkpoints_dir: Path, checkpoint_id: str | None = None) -> Path:
+    """The published checkpoint directory to play.
+
+    The resolution rules (LATEST, never a publication in progress, no paths as
+    ids) live in ``observer.snapshot``; this returns the directory the RLBot lane
+    needs and reports failures as :class:`CheckpointIncompatible`.
+    """
+    try:
+        return resolve_checkpoint_metadata(checkpoints_dir, checkpoint_id).directory
+    except (CheckpointError, SnapshotError) as exc:
+        raise CheckpointIncompatible(str(exc)) from exc
 
 
 def load_snapshot(
@@ -351,35 +220,35 @@ def load_snapshot(
 ) -> LoadedSnapshot:
     """Build the network a checkpoint describes and load its inference weights."""
     spaces = expected if expected is not None else spaces_for(config.environment)
-    metadata = SnapshotMetadata.read(checkpoint_dir)
-    architecture = metadata.architecture
-    if architecture.action_space != spaces.action_space_type:
+    try:
+        metadata = read_metadata(checkpoint_dir)
+    except CheckpointError as exc:
+        raise CheckpointIncompatible(str(exc)) from exc
+    if metadata.obs_dim is None or metadata.action_dim is None:
         raise CheckpointIncompatible(
-            f"checkpoint {metadata.id} was trained for a {architecture.action_space} action space, "
-            f"the adapter maps {spaces.action_space_type}"
+            f"checkpoint {metadata.id} does not record the dimensions it was trained for. {ARCHITECTURE_SHAPE}"
         )
-    if architecture.obs_dim != spaces.obs_dim or architecture.action_dim != spaces.action_dim:
+    if metadata.obs_dim != spaces.obs_dim or metadata.action_dim != spaces.action_dim:
         raise CheckpointIncompatible(
-            f"checkpoint {metadata.id} was trained for obs {architecture.obs_dim} / "
-            f"action {architecture.action_dim}, "
+            f"checkpoint {metadata.id} was trained for obs {metadata.obs_dim} / action {metadata.action_dim}, "
             f"the adapter's spaces are {spaces.describe()}. The environment configuration the checkpoint was "
             "trained with is the one this experiment has to use"
         )
-    snapshot_path = checkpoint_dir / "snapshot.pt"
-    if not snapshot_path.is_file():
-        raise CheckpointIncompatible(f"checkpoint {metadata.id} has no snapshot.pt")
-    entry = _find_actor(config, architecture.actor)
-    network = build_network(entry, architecture.obs_dim, architecture.action_dim)
-    state = _state_dict(snapshot_path)
-    try:
-        network.load_state_dict(state, strict=True)
-    except Exception as exc:
+    if metadata.action_space is not None and metadata.action_space != spaces.action_space_type:
         raise CheckpointIncompatible(
-            f"the weights in {snapshot_path} do not fit the actor {architecture.actor!r} built for "
-            f"obs {architecture.obs_dim} / action {architecture.action_dim}: {exc}"
-        ) from exc
-    network.eval()
-    return LoadedSnapshot(metadata=metadata, network=network, spaces=spaces)
+            f"checkpoint {metadata.id} was trained for a {metadata.action_space} action space, "
+            f"the adapter maps {spaces.action_space_type}"
+        )
+    # The checkpoint names the actor it was trained with; play that one.
+    actor = metadata.actor
+    if actor is not None and actor != config.networks.actor:
+        config = replace(config, networks=replace(config.networks, actor=actor))
+    try:
+        policy = ObserverSnapshotPolicy.from_snapshot(config, metadata, spaces)
+    except (SnapshotError, CheckpointError) as exc:
+        # Keep this lane's wording for the one failure its own docs describe.
+        raise CheckpointIncompatible(str(exc).replace("does not fit the actor", "do not fit the actor")) from exc
+    return LoadedSnapshot(metadata=metadata, policy=policy, spaces=spaces)
 
 
 class SnapshotPolicy:
