@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from rocket_league_ai.config.models import EnvironmentConfig, ObserverConfig
+from rocket_league_ai.config.models import EnvironmentConfig, ExperimentConfig, ObserverConfig
 from rocket_league_ai.integrations.rlviser import RLViserUnavailable
 from rocket_league_ai.observer.models import ObserverState
 from rocket_league_ai.observer.observer import Observer, ObserverError, ObserverSettings, Pacer
@@ -111,21 +111,22 @@ def test_playback_speed_changes_only_the_observers_cadence(make_experiment):
     observer, clock = build_observer(experiment)
     observer.prepare()
 
-    assert observer.target_steps_per_second == pytest.approx(15.0)
+    # The stand-in advances one tick per step, so real time is the physics rate.
+    assert observer.target_steps_per_second == pytest.approx(120.0)
     observer.tick()  # the first step anchors the cadence and runs immediately
     observer.tick()
     observer.set_playback_speed(2.0)
-    assert observer.target_steps_per_second == pytest.approx(30.0)
+    assert observer.target_steps_per_second == pytest.approx(240.0)
     observer.tick()  # a new speed re-anchors, so this step runs immediately
     observer.tick()
     observer.set_playback_speed(0.5)
-    assert observer.target_steps_per_second == pytest.approx(7.5)
+    assert observer.target_steps_per_second == pytest.approx(60.0)
     observer.tick()
     observer.tick()
 
-    assert clock.sleeps[0] == pytest.approx(1 / 15, rel=1e-6)
-    assert clock.sleeps[1] == pytest.approx(1 / 30, rel=1e-6)
-    assert clock.sleeps[2] == pytest.approx(1 / 7.5, rel=1e-6)
+    assert clock.sleeps[0] == pytest.approx(1 / 120, rel=1e-6)
+    assert clock.sleeps[1] == pytest.approx(1 / 240, rel=1e-6)
+    assert clock.sleeps[2] == pytest.approx(1 / 60, rel=1e-6)
     # The environment the observer plays, and the frozen configuration on disk,
     # are exactly as they were: speed is a cadence, not a setting.
     assert observer.settings.config.environment.tick_skip == 8
@@ -264,7 +265,7 @@ def test_the_measured_rate_comes_from_the_clock(make_experiment):
         observer.tick()
 
     measured = observer.measured_steps_per_second()
-    assert measured == pytest.approx(15.0, rel=1e-3)
+    assert measured == pytest.approx(120.0, rel=1e-3)
     assert clock.now > 0.0
 
 
@@ -275,7 +276,8 @@ def test_settings_can_be_read_from_an_experiment_directory(make_experiment):
     assert settings.config.name == experiment.config.name
     assert settings.playback_speed == 2.0
     assert settings.render is False
-    assert settings.target_steps_per_second() == pytest.approx(30.0)
+    # One tick per step for a plain parser, so 2x is 240 steps per second.
+    assert settings.target_steps_per_second(1) == pytest.approx(240.0)
 
 
 def test_a_directory_without_a_configuration_says_what_is_missing(tmp_path):
@@ -324,3 +326,47 @@ def test_a_status_can_be_replaced_for_reporting(make_experiment):
 
     assert status.message == "custom"
     assert status.checkpoint_id == "ckpt-0001"
+
+
+def test_the_cadence_is_pinned_by_ticks_advanced_on_a_real_environment(make_experiment):
+    """Real time means 120 physics ticks per second, whatever a step costs.
+
+    The observer measures how many ticks one step advances instead of assuming it,
+    so this test drives a real RocketSim environment and pins both numbers.
+    """
+    from rocket_league_ai.config.models import EnvironmentConfig, RewardComponentConfig, RewardConfig
+    from rocket_league_ai.environment.factory import build_env
+    from rocket_league_ai.observer.observer import TICKS_PER_SECOND, measure_ticks_per_step
+    from rocket_league_ai.rewards.registry import build_reward_function
+
+    config = EnvironmentConfig(tick_skip=8, game_speed=100.0)
+    environment = build_env(
+        config,
+        build_reward_function(
+            RewardConfig(
+                components=(RewardComponentConfig(name="constant"),),
+                search_paths=("tests/fixtures",),
+            )
+        ),
+    )
+    environment.reset()
+    engine = environment.transition_engine
+    arena = getattr(engine, "arena", None) or getattr(engine, "_arena", None)
+
+    before = arena.tick_count
+    ticks_per_step = measure_ticks_per_step(environment)  # the observer's calibration step
+    after = arena.tick_count
+    assert ticks_per_step == after - before
+    assert ticks_per_step >= 1
+
+    settings = ObserverSettings(
+        experiment_root=make_experiment().root,
+        config=ExperimentConfig(name="cadence", environment=config),
+        render=False,
+    )
+    steps_per_second = settings.base_steps_per_second(ticks_per_step)
+
+    # Whatever a step costs in ticks, one second of playback is one second of
+    # physics at 1x.
+    assert steps_per_second * ticks_per_step == pytest.approx(TICKS_PER_SECOND)
+    environment.close()

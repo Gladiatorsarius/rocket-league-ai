@@ -350,9 +350,15 @@ class ViewerPage(QWidget):
     def _update_controls(self, status: ViewerStatus) -> None:
         observer = status.observer
         running = observer is not None and observer.state is ObserverState.RUNNING
-        self.start_button.setEnabled(status.availability is ViewerAvailability.IDLE and not running)
-        self.stop_button.setEnabled(running or (observer is not None and observer.state is ObserverState.FAILED))
-        if observer is not None:
+        # A failure must stay recoverable: Start is the way back from FAILED, so it
+        # is only disabled while the observer is actually running.
+        self.start_button.setEnabled(
+            status.availability in (ViewerAvailability.IDLE, ViewerAvailability.FAILED) and not running
+        )
+        self.stop_button.setEnabled(running)
+        # Only mirror the speed while it is the observer's real speed; otherwise a
+        # value the user just typed would be overwritten on the next poll.
+        if observer is not None and running:
             self.set_speed(observer.playback_speed)
         if status.availability is ViewerAvailability.NO_EXPERIMENT:
             self.start_button.setToolTip("Open an experiment first (--experiment PATH)")

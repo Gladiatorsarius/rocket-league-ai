@@ -163,10 +163,12 @@ class RLViserViewer:
         process_check: Callable[[], bool | None] = process_running,
         start_timeout: float = 5.0,
         poll_interval: float = 0.1,
+        tick_rate: float = 120.0,
     ) -> None:
         self._configured_binary = binary
         self._search_paths = tuple(search_paths)
-        self._renderer_factory = renderer_factory or _rlgym_renderer
+        self._tick_rate = tick_rate
+        self._renderer_factory = renderer_factory or self._default_renderer
         self._process_check = process_check
         self._start_timeout = max(0.0, start_timeout)
         self._poll_interval = max(0.01, poll_interval)
@@ -175,6 +177,10 @@ class RLViserViewer:
         self._detail = ""
         self._renderer: Any = None
         self._last_reported_speed: float | None = None
+
+    def _default_renderer(self) -> Any:
+        """RLGym's RLViser renderer, told how many ticks one packet covers."""
+        return _rlgym_renderer(self._tick_rate)
 
     # -- status -----------------------------------------------------------------
     def status(self) -> RLViserStatus:
@@ -193,7 +199,11 @@ class RLViserViewer:
     # -- lifecycle --------------------------------------------------------------
     def attach(self) -> None:
         """Find the binary, start it, and connect the renderer."""
-        module = _rlviser_py()
+        try:
+            module = _rlviser_py()
+        except RLViserUnavailable as exc:
+            self._fail(RLViserState.UNAVAILABLE, str(exc))
+            raise
         try:
             self._binary = find_binary(self._configured_binary, self._search_paths)
         except RLViserUnavailable as exc:
@@ -281,10 +291,15 @@ class RLViserViewer:
         self._detail = detail
 
 
-def _rlgym_renderer() -> Any:
-    """The renderer RLGym ships for RLViser, created on demand."""
+def _rlgym_renderer(tick_rate: float) -> Any:
+    """The renderer RLGym ships for RLViser, created on demand.
+
+    ``tick_rate`` is how many physics ticks one rendered packet covers. The
+    observer renders one packet per tick, so it is the physics rate; RLGym's own
+    default assumes a packet per ``tick_skip``.
+    """
     try:
         from rlgym.rocket_league.rlviser import RLViserRenderer
     except Exception as exc:  # pragma: no cover - depends on the install
         raise RLViserError(f"the RLGym RLViser renderer is not available: {exc}") from exc
-    return RLViserRenderer()
+    return RLViserRenderer(tick_rate=tick_rate)

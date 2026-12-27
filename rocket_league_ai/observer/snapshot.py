@@ -91,6 +91,11 @@ def list_published(checkpoints: Path) -> tuple[str, ...]:
     return tuple(sorted(published))
 
 
+def _is_plain_name(identifier: str) -> bool:
+    """A checkpoint id is one directory name: no separators, no parents, no drive."""
+    return bool(identifier.strip()) and identifier == Path(identifier).name and identifier not in (".", "..")
+
+
 def read_latest_id(checkpoints: Path) -> str | None:
     """The id named in ``LATEST``, or ``None`` when no checkpoint was published."""
     latest_path = checkpoints / LATEST_FILE
@@ -246,6 +251,11 @@ def resolve_checkpoint(
     """Find the checkpoint to read: the one asked for, or the newest published one."""
     directory = Path(checkpoints)
     if checkpoint is not None:
+        if not _is_plain_name(checkpoint):
+            raise CheckpointError(
+                f"checkpoint id {checkpoint!r} must be a directory name inside {directory}, "
+                "not a path"
+            )
         return read_metadata(directory / checkpoint, experiment=experiment)
 
     latest = read_latest_id(directory)
@@ -260,6 +270,8 @@ def resolve_checkpoint(
             f"no checkpoint has been published in {directory} yet; "
             "the observer can only watch a snapshot that training has published"
         )
+    if not _is_plain_name(latest):
+        raise CheckpointError(f"{LATEST_FILE} holds {latest!r}, which is not a checkpoint directory name")
     target = directory / latest
     if not target.is_dir():
         raise CheckpointError(

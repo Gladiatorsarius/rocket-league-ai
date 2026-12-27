@@ -161,7 +161,7 @@ class ObserverProcessService:
         if self.experiment_root is None:
             raise RuntimeError(NO_EXPERIMENT_MESSAGE)
         self._ensure_process()
-        self._send(StartObserver(checkpoint=checkpoint, speed=self._speed))
+        self._send(StartObserver(checkpoint=checkpoint, playback_speed=self._speed))
 
     def stop(self) -> None:
         if self._process is None:
@@ -172,7 +172,7 @@ class ObserverProcessService:
         self._speed = float(speed)
         if self._process is None:
             return
-        self._send(SetObserverSpeed(speed=float(speed)))
+        self._send(SetObserverSpeed(playback_speed=float(speed)))
 
     def _ensure_process(self) -> None:
         with self._lock:

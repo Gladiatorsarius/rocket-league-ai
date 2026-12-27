@@ -104,27 +104,27 @@ class ObserverProcess:
         elif isinstance(command, StopObserver):
             self._stop()
         elif isinstance(command, SetObserverSpeed):
-            self._set_speed(command.speed)
+            self._set_speed(command.playback_speed)
 
     def _start(self, command: StartObserver) -> None:
         self._close_observer()
         # A checkpoint named in the command wins; otherwise the process keeps the
         # one it was started with, and finally LATEST.
         checkpoint = command.checkpoint if command.checkpoint is not None else self.settings.checkpoint
-        settings = replace(self.settings, checkpoint=checkpoint, playback_speed=command.speed)
+        settings = replace(self.settings, checkpoint=checkpoint, playback_speed=command.playback_speed)
         observer = Observer(settings)
         try:
             observer.prepare()
         except ObserverError as exc:
             self._observer = None
-            self._speed = command.speed
+            self._speed = command.playback_speed
             self._status = replace(
                 observer.status(), state=ObserverState.FAILED, message=str(exc), updated_at=None
             )
             self._emit(force=True)
             return
         self._observer = observer
-        self._speed = command.speed
+        self._speed = command.playback_speed
         self._status = observer.status()
         self._emit(force=True)
 

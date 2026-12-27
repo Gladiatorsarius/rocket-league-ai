@@ -176,6 +176,10 @@ def test_a_failed_observer_shows_its_message_and_can_be_restarted(page):
 
     assert page.availability_badge.text() == "Failed"
     assert "no checkpoint has been published" in visible_texts(page)
+    # A failed observer has to be restartable from the page, or the only way back
+    # is restarting the whole app.
+    assert page.start_button.isEnabled() is True
+    assert page.stop_button.isEnabled() is False
 
 
 def test_changing_the_speed_is_a_request_about_the_observer(page):
@@ -185,6 +189,29 @@ def test_changing_the_speed_is_a_request_about_the_observer(page):
     page.speed_input.setValue(2.5)
 
     assert received == [pytest.approx(2.5)]
+
+
+def test_a_speed_typed_while_idle_is_not_overwritten_by_the_next_poll(page):
+    page.update_status(
+        ViewerStatus(
+            availability=ViewerAvailability.IDLE,
+            message="The observer is not running.",
+            latest_checkpoint="ckpt-0007",
+            observer=running_status(state=ObserverState.STOPPED, playback_speed=1.0),
+        )
+    )
+
+    page.speed_input.setValue(3.5)
+    page.update_status(
+        ViewerStatus(
+            availability=ViewerAvailability.IDLE,
+            message="The observer is not running.",
+            latest_checkpoint="ckpt-0007",
+            observer=running_status(state=ObserverState.STOPPED, playback_speed=1.0),
+        )
+    )
+
+    assert page.speed_input.value() == pytest.approx(3.5)
 
 
 def test_showing_a_speed_does_not_emit_a_request(page):

@@ -27,6 +27,7 @@ from rocket_league_ai.communication.observer_protocol import (
     StopObserver,
     encode_command,
 )
+from rocket_league_ai.observer.observer import TICKS_PER_SECOND
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKER_START = json.dumps({"v": 1, "type": "command", "command": "start"}) + "\n"
@@ -118,7 +119,7 @@ def wait_for_state(feed: LineFeed, state: str, timeout: float = 90.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         message = feed.next_json(timeout=deadline - time.monotonic())
-        status = message.get("status", {})
+        status = message.get("payload", {})
         if status.get("state") == state:
             return message
     raise AssertionError(f"the observer never reported {state}")
@@ -148,12 +149,12 @@ def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
     feed = LineFeed(process.stdout)
     try:
         idle = feed.next_json()
-        assert idle["status"]["state"] == "idle"
+        assert idle["payload"]["state"] == "idle"
 
-        send(process, encode_command(StartObserver(checkpoint=None, speed=1.0)))
+        send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
         running = wait_for_state(feed, "running")
-        status = running["status"]
-        assert status["checkpoint_id"] == "ckpt-0001"
+        status = running["payload"]
+        assert status["checkpoint"] == "ckpt-0001"
         assert status["viewer_state"] == "not_launched"
 
         # Let it play for a moment, then ask for a faster cadence.
@@ -161,19 +162,23 @@ def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
         steps = 0
         while time.monotonic() < deadline:
             message = feed.next_json(timeout=deadline - time.monotonic())
-            steps = message["status"]["environment_steps"]
+            steps = message["payload"]["environment_steps"]
             if steps >= 5:
                 break
         assert steps >= 5
 
-        send(process, encode_command(SetObserverSpeed(speed=2.0)))
+        send(process, encode_command(SetObserverSpeed(playback_speed=2.0)))
         faster = wait_for_state(feed, "running")
-        assert faster["status"]["playback_speed"] == pytest.approx(2.0)
-        assert faster["status"]["target_steps_per_second"] == pytest.approx(30.0, rel=1e-3)
+        assert faster["payload"]["playback_speed"] == pytest.approx(2.0)
+        # One physics tick per step with the plain lookup table, so 2x is 240.
+        assert faster["payload"]["target_steps_per_second"] == pytest.approx(240.0, rel=1e-3)
+        assert faster["payload"]["target_steps_per_second"] == pytest.approx(
+            2 * TICKS_PER_SECOND, rel=1e-3
+        )
 
         send(process, encode_command(StopObserver()))
         stopped = wait_for_state(feed, "stopped")
-        assert stopped["status"]["environment_steps"] >= steps
+        assert stopped["payload"]["environment_steps"] >= steps
     finally:
         process.stdin.close()
         assert process.wait(timeout=30) == 0
@@ -189,7 +194,7 @@ def test_killing_the_observer_leaves_the_training_worker_untouched(real_snapshot
         wait_for_worker_state(worker_feed, "running")
         worker_pid = worker.pid
 
-        send(observer, encode_command(StartObserver(checkpoint=None, speed=1.0)))
+        send(observer, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
         wait_for_state(observer_feed, "running")
 
         # Kill the observer the way a crash would, then prove training is fine.
@@ -218,9 +223,9 @@ def test_a_missing_viewer_is_reported_and_the_process_stays_usable(make_experime
     feed = LineFeed(process.stdout)
     try:
         feed.next_json()
-        send(process, encode_command(StartObserver(checkpoint=None, speed=1.0)))
+        send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
         failed = wait_for_state(feed, "failed")
-        assert "ckpt-missing" in failed["status"]["message"]
+        assert "ckpt-missing" in failed["payload"]["detail"]
     finally:
         process.stdin.close()
         assert process.wait(timeout=30) == 0

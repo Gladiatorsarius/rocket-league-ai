@@ -127,14 +127,43 @@ class ObserverSettings:
             render=render,
         )
 
-    def base_steps_per_second(self) -> float:
-        """Simulation steps per second at normal game speed and 1x playback."""
-        environment = self.config.environment
-        speed = environment.game_speed / NORMAL_GAME_SPEED
-        return TICKS_PER_SECOND / environment.tick_skip * speed
+    def base_steps_per_second(self, ticks_per_step: int) -> float:
+        """Steps per second that play back at real time.
 
-    def target_steps_per_second(self) -> float:
-        return self.base_steps_per_second() * self.playback_speed
+        ``ticks_per_step`` is how many physics ticks one step advances, which
+        depends on the action parser (a plain lookup table advances one tick, a
+        tick-skipping wrapper advances ``tick_skip``). It is measured on the real
+        environment rather than assumed, so real-time playback stays real time.
+        """
+        environment = self.config.environment
+        ticks_per_second = TICKS_PER_SECOND * (environment.game_speed / NORMAL_GAME_SPEED)
+        return ticks_per_second / max(1, ticks_per_step)
+
+    def target_steps_per_second(self, ticks_per_step: int) -> float:
+        return self.base_steps_per_second(ticks_per_step) * self.playback_speed
+
+
+def measure_ticks_per_step(environment: ObserverEnvironment) -> int:
+    """How many physics ticks one step advances, read from the running engine.
+
+    RLGym's lookup table turns the agent's choice into per-tick controls, so a
+    plain parser advances one tick per step while a tick-skipping parser advances
+    ``tick_skip``. Measuring it keeps playback at real speed either way instead of
+    trusting a formula that only holds for one of them.
+    """
+    engine = getattr(environment, "transition_engine", None)
+    arena = getattr(engine, "arena", None) or getattr(engine, "_arena", None)
+    before = getattr(arena, "tick_count", None)
+    agents = list(environment.agents)
+    if before is None or not agents:
+        return 1
+    import numpy as np
+
+    environment.step({agent: np.zeros(1, dtype=np.int64) for agent in agents})
+    after = getattr(arena, "tick_count", None)
+    if after is None:
+        return 1
+    return max(1, int(after) - int(before))
 
 
 class Pacer:
@@ -185,36 +214,6 @@ class Pacer:
             return 0.0
         self._sleep(delay)
         return delay
-
-
-class RlgymRewardAdapter:
-    """Presents the project's reward function in RLGym's own protocol.
-
-    ``CompositeReward.get_rewards`` takes ``(agents, state, shared_info)`` while
-    RLGym 2.0 calls ``get_rewards(agents, state, is_terminated, is_truncated,
-    shared_info)``. The observer only needs the environment to step, so it adapts
-    the call here instead of duplicating reward logic.
-    """
-
-    def __init__(self, reward: Any) -> None:
-        self._reward = reward
-
-    def reset(self, agents: Any, initial_state: Any, shared_info: Any) -> Any:
-        reset = getattr(self._reward, "reset", None)
-        if callable(reset):
-            return reset(agents, initial_state, shared_info)
-        return None
-
-    def get_rewards(
-        self,
-        agents: Any,
-        state: Any,
-        is_terminated: Any = None,
-        is_truncated: Any = None,
-        shared_info: Any = None,
-    ) -> Any:
-        del is_terminated, is_truncated
-        return self._reward.get_rewards(agents, state, shared_info if shared_info is not None else {})
 
 
 class LateRenderer:
@@ -269,7 +268,10 @@ class Observer:
         self._episodes = 0
         self._tick_times: deque[float] = deque(maxlen=RATE_WINDOW)
         self._playback_speed = 1.0
-        self._pacer = Pacer(settings.base_steps_per_second(), clock=clock, sleep=sleep)
+        self._ticks_per_step = max(1, settings.config.environment.tick_skip)
+        self._pacer = Pacer(
+            settings.base_steps_per_second(self._ticks_per_step), clock=clock, sleep=sleep
+        )
         self._last_reported_speed: float | None = None
         self.set_playback_speed(settings.playback_speed)
 
@@ -286,6 +288,10 @@ class Observer:
     def target_steps_per_second(self) -> float:
         return self._pacer.steps_per_second
 
+    @property
+    def ticks_per_step(self) -> int:
+        return self._ticks_per_step
+
     def set_playback_speed(self, speed: float) -> None:
         """Change how fast the observer plays, and nothing else."""
         value = float(speed)
@@ -293,7 +299,7 @@ class Observer:
         if issues:
             raise ObserverError(issues[0])
         self._playback_speed = value
-        self._pacer.set_rate(self.settings.base_steps_per_second() * value)
+        self._pacer.set_rate(self.settings.base_steps_per_second(self._ticks_per_step) * value)
         if self._viewer is not None and self._state is ObserverState.RUNNING:
             try:
                 self._viewer.set_speed(value)
@@ -317,10 +323,18 @@ class Observer:
             if self._environment is None:
                 self._environment = self._build_environment(settings.config)
             self._spaces = probe_spaces(self._environment)
+            self._ticks_per_step = measure_ticks_per_step(self._environment)
+            self._pacer.set_rate(
+                settings.base_steps_per_second(self._ticks_per_step) * self._playback_speed
+            )
             if self._policy is None:
                 self._policy = SnapshotPolicy.from_snapshot(settings.config, metadata, self._spaces)
             if settings.render and self._viewer is None:
-                self._viewer = RLViserViewer()
+                # One packet per step, so the viewer is told how many steps make a
+                # second at 1x.
+                self._viewer = RLViserViewer(
+                    tick_rate=settings.base_steps_per_second(self._ticks_per_step)
+                )
             if self._viewer is not None:
                 self._viewer.attach()
                 self._renderer.attach(self._viewer_renderer())
@@ -335,6 +349,9 @@ class Observer:
             RLViserError,
             ObserverError,
         ) as exc:
+            # A half-built environment would keep its RocketSim engine alive for
+            # the life of the process, so close whatever exists before failing.
+            self._release_environment()
             self._state = ObserverState.FAILED
             self._message = str(exc)
             raise ObserverError(str(exc)) from exc
@@ -345,8 +362,14 @@ class Observer:
         self._state = ObserverState.RUNNING
         self._message = f"Observing checkpoint {metadata.describe()}."
 
+    def _release_environment(self) -> None:
+        if self._environment is not None:
+            with contextlib.suppress(Exception):
+                self._environment.close()
+            self._environment = None
+
     def _build_environment(self, config: ExperimentConfig) -> ObserverEnvironment:
-        reward = RlgymRewardAdapter(build_reward_function(config.rewards))
+        reward = build_reward_function(config.rewards)
         environment: ObserverEnvironment = build_env(config.environment, reward, renderer=self._renderer)
         return environment
 
@@ -402,11 +425,7 @@ class Observer:
         self._message = message
 
     def close(self) -> None:
-        if self._environment is not None:
-            # Closing a broken environment must not raise while we are shutting down.
-            with contextlib.suppress(Exception):
-                self._environment.close()
-            self._environment = None
+        self._release_environment()
         if self._viewer is not None:
             with contextlib.suppress(RLViserError):
                 self._viewer.close()
@@ -443,7 +462,8 @@ class Observer:
             episodes=self._episodes,
             playback_speed=self._playback_speed,
             steps_per_second=self.measured_steps_per_second(),
-            target_steps_per_second=self.target_steps_per_second,
+            target_steps_per_second=self.settings.base_steps_per_second(self._ticks_per_step)
+            * self._playback_speed,
             viewer_state=viewer_state,
             viewer_detail=viewer_detail,
             message=self._message,
