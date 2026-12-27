@@ -134,3 +134,45 @@ def test_the_dtype_and_device_are_applied_to_his_modules(tmp_path) -> None:
     actions, log_probs = actor_critic.get_actions(["blue-0"], [[0.0] * 92])
     assert log_probs.dtype is torch.float64
     assert len(list(actions)) == 1
+
+
+def test_the_space_forms_this_app_and_the_library_use_are_both_read() -> None:
+    from rocket_league_ai.training.learner import _dimension_of
+
+    class Box:
+        shape = (92,)
+
+    class Discrete:
+        n = 90
+
+    assert _dimension_of(Box()) == 92
+    assert _dimension_of(Discrete()) == 90
+    assert _dimension_of(("discrete", 90)) == 90
+    assert _dimension_of(92) == 92
+
+
+def test_an_optimizer_group_that_does_not_exist_is_refused(tmp_path) -> None:
+    write_networks(tmp_path)
+    from rocket_league_ai.training import ppo
+
+    original = dict(ppo.PPO_PARAMETERS)
+    try:
+        ppo.PPO_PARAMETERS["optimizer_named_parameter_group_kwargs"] = {
+            "actor": {"lr": 1e-4},
+            "critic": {"lr": 1e-4},
+            "value": {"lr": 1e-4},
+        }
+        config = config_for(tmp_path)
+        actor_critic = build_actor_critic_factory(config)(92, 90, torch.float32, torch.device("cpu"), "t")
+
+        with pytest.raises(LearnerError, match="groups for value"):
+            build_optimizers_factory(config)(actor_critic, {})
+    finally:
+        ppo.PPO_PARAMETERS.clear()
+        ppo.PPO_PARAMETERS.update(original)
+
+
+def test_the_adapter_classes_are_built_once() -> None:
+    from rocket_league_ai.training.learner import _adapter_classes
+
+    assert _adapter_classes() is _adapter_classes()

@@ -38,6 +38,9 @@ def _obs_tensor(obs_list: Any, *, dtype: Any, device: Any) -> Any:
     return torch.as_tensor(obs_list, dtype=dtype, device=device)
 
 
+_ADAPTER_CACHE: tuple[type, type] | None = None
+
+
 def _adapter_classes() -> tuple[type, type]:
     """The two adapter classes, built on the library's own ABCs.
 
@@ -45,6 +48,9 @@ def _adapter_classes() -> tuple[type, type]:
     `torch.nn.Module`, and importing torch whenever this module is imported would
     slow every page that never trains anything.
     """
+    global _ADAPTER_CACHE
+    if _ADAPTER_CACHE is not None:
+        return _ADAPTER_CACHE
     import torch
     from rlgym_learn_algos.ppo.actor_critic.actor import Actor
     from rlgym_learn_algos.ppo.actor_critic.critic import Critic
@@ -95,7 +101,8 @@ def _adapter_classes() -> tuple[type, type]:
             values = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
             return values.reshape(-1)
 
-    return ModuleActor, ModuleCritic
+    _ADAPTER_CACHE = (ModuleActor, ModuleCritic)
+    return _ADAPTER_CACHE
 
 
 def selected_networks(config: ExperimentConfig) -> tuple[NetworkEntry, NetworkEntry]:
@@ -150,7 +157,16 @@ def build_actor_critic_factory(config: ExperimentConfig) -> Callable[..., Any]:
 
 
 def _dimension_of(space: Any) -> int:
-    """The width of a space, whether it reports a shape or a count."""
+    """The width of a space, in any of the forms it reaches this code in.
+
+    The library passes the space objects its own builders and parsers create: a
+    discrete space reports `n`, a box space reports a `shape`, and for the
+    one-dimensional observations and actions here the first entry of that shape
+    is the width the network needs. The `(kind, size)` pair is what this app's
+    own environment factory reports, so it is accepted too.
+    """
+    if isinstance(space, tuple) and len(space) == 2 and isinstance(space[1], int):
+        return space[1]
     for attribute in ("shape", "n"):
         value = getattr(space, attribute, None)
         if value is None:
@@ -174,11 +190,17 @@ def build_optimizers_factory(config: ExperimentConfig) -> Callable[..., list[Any
     def factory(actor_critic: Any, _shared_info: dict, _name: str | None = None) -> list[Any]:
         torch = _torch()
         built = []
+        unknown = sorted(set(groups) - {"actor", "critic"})
+        if unknown:
+            raise LearnerError(
+                f"optimizer_named_parameter_group_kwargs has groups for {', '.join(unknown)}; "
+                "this learner has an actor and a critic, so only those two can be set"
+            )
         for role, component in (("actor", actor_critic.actor), ("critic", actor_critic.critic)):
             settings = dict(groups.get(role, {}))
             learning_rate = settings.pop("lr", 3e-4)
-            # Adam, because that is what this library's own examples use; the only
-            # thing the owner's file chooses is the rate.
+            # Adam, chosen here rather than by the library: the owner's file sets
+            # the rate, and the optimizer itself is not something it offers.
             built.append(torch.optim.Adam(component.parameters(), lr=learning_rate, **settings))
         return built
 
