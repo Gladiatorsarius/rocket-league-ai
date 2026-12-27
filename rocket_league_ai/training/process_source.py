@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
+import queue
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import replace
@@ -24,6 +27,7 @@ from rocket_league_ai.dashboard.models import (
     ProcessState,
     RewardPoint,
     Severity,
+    SourceNotReady,
     TrainingStatus,
 )
 
@@ -33,28 +37,43 @@ _STATUS_MAP = {
     WorkerStatus.COMPLETED: TrainingStatus.COMPLETED,
 }
 
+#: Panels the worker protocol does not fill yet, so they keep demo values.
+_DEMO_SECTIONS = ("checkpoints", "evaluations", "networks", "rewards", "resources")
+
 
 class WorkerProcessSource:
     """Dashboard source backed by a separate simulated training worker process."""
 
     live_updates = True
+    #: The worker protocol carries start and stop only; the GUI disables the rest.
+    supported_commands = frozenset({"start", "stop"})
+
+    #: Refuse absurd lines instead of letting a runaway worker exhaust memory.
+    max_line_characters = 1 << 20
+    #: How long a worker may stay silent before the GUI reports it as broken.
+    ready_timeout = 30.0
+    #: Upper bound on chart points kept in memory (one per reported iteration).
+    max_chart_points = 5000
 
     def __init__(
         self,
         *,
         worker_arguments: Sequence[str] | None = None,
         worker_command: Sequence[str] | None = None,
-        initial_timeout: float = 5.0,
+        ready_timeout: float | None = None,
     ) -> None:
         self._template = build_fake_snapshot()
         self._lock = threading.Lock()
-        self._ready = threading.Event()
         self._closed = False
         self._error: str | None = None
         self._update: StatsUpdate | None = None
-        self._chart_history = list(self._template.reward_history)
+        self._started_at = time.monotonic()
+        if ready_timeout is not None:
+            self.ready_timeout = ready_timeout
+        self._chart_history: deque[RewardPoint] = deque(maxlen=self.max_chart_points)
         self._events: deque[DashboardEvent] = deque(maxlen=8)
         self._stderr: deque[str] = deque(maxlen=20)
+        self._outbox: queue.Queue[str | None] = queue.Queue(maxsize=64)
 
         command = list(worker_command) if worker_command is not None else [
             sys.executable,
@@ -71,11 +90,13 @@ class WorkerProcessSource:
             encoding="utf-8",
             bufsize=1,
         )
-        self._record_event(Severity.INFO, "Worker", f"Training worker process started (PID {self._process.pid}).")
+        self._record_event(
+            Severity.INFO, "Worker", f"Training worker process started (PID {self._process.pid})."
+        )
         self._stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
         self._stderr_thread.start()
         threading.Thread(target=self._read_stdout, daemon=True).start()
-        self._ready.wait(initial_timeout)
+        threading.Thread(target=self._write_commands, daemon=True).start()
 
     @property
     def pid(self) -> int:
@@ -99,7 +120,6 @@ class WorkerProcessSource:
                 self._record_event(Severity.ERROR, "Worker", message)
         if self._process.poll() is None:
             self._process.terminate()
-        self._ready.set()
 
     def _stderr_tail(self) -> str:
         lines = [line.strip() for line in self._stderr if line.strip()]
@@ -107,37 +127,26 @@ class WorkerProcessSource:
 
     def _read_stdout(self) -> None:
         assert self._process.stdout is not None
-        for raw_line in self._process.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                update = decode_stats(line)
-            except ProtocolError as exc:
-                self._set_error(f"Training worker protocol error: {exc}")
-                continue
-            with self._lock:
-                if self._closed:
-                    return
-                previous = self._update.stats.status if self._update is not None else None
-                self._update = update
-                point = RewardPoint(
-                    iteration=update.chart.iteration,
-                    average_reward=update.chart.average_reward,
-                )
-                if not self._chart_history or update.chart.iteration > self._chart_history[-1].iteration:
-                    self._chart_history.append(point)
-                elif update.chart.iteration == self._chart_history[-1].iteration:
-                    self._chart_history[-1] = point
-                status = update.stats.status
-                if status is not previous:
-                    if status is WorkerStatus.RUNNING:
-                        self._record_event(Severity.INFO, "Training", "Training started in worker process.")
-                    elif status is WorkerStatus.STOPPED and previous is not None:
-                        self._record_event(Severity.INFO, "Training", "Training stopped in worker process.")
-                    elif status is WorkerStatus.COMPLETED:
-                        self._record_event(Severity.INFO, "Training", "Training completed in worker process.")
-            self._ready.set()
+        try:
+            for raw_line in self._process.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if len(line) > self.max_line_characters:
+                    self._set_error(
+                        "Training worker protocol error: message exceeded "
+                        f"{self.max_line_characters} characters"
+                    )
+                    continue
+                try:
+                    update = decode_stats(line)
+                except ProtocolError as exc:
+                    self._set_error(f"Training worker protocol error: {exc}")
+                    continue
+                self._apply(update)
+        except Exception as exc:  # a dead reader thread would freeze the dashboard silently
+            self._set_error(f"Training worker output could not be read: {exc}")
+            return
 
         exit_code = self._process.wait()
         with self._lock:
@@ -155,10 +164,51 @@ class WorkerProcessSource:
         else:
             self._set_error(f"{error} ({message})")
 
+    def _apply(self, update: StatsUpdate) -> None:
+        point = RewardPoint(iteration=update.chart.iteration, average_reward=update.chart.average_reward)
+        with self._lock:
+            if self._closed:
+                return
+            previous = self._update.stats.status if self._update is not None else None
+            self._update = update
+            if not self._chart_history or update.chart.iteration < self._chart_history[-1].iteration:
+                # A restarted run counts from a lower iteration; start a new series.
+                self._chart_history.clear()
+                self._chart_history.append(point)
+            elif update.chart.iteration > self._chart_history[-1].iteration:
+                self._chart_history.append(point)
+            else:
+                self._chart_history[-1] = point
+            status = update.stats.status
+            if status is not previous:
+                if status is WorkerStatus.RUNNING:
+                    self._record_event(Severity.INFO, "Training", "Training started in worker process.")
+                elif status is WorkerStatus.STOPPED and previous is not None:
+                    self._record_event(Severity.INFO, "Training", "Training stopped in worker process.")
+                elif status is WorkerStatus.COMPLETED:
+                    self._record_event(Severity.INFO, "Training", "Training completed in worker process.")
+
     def _read_stderr(self) -> None:
         assert self._process.stderr is not None
-        for line in self._process.stderr:
-            self._stderr.append(line)
+        try:
+            for line in self._process.stderr:
+                self._stderr.append(line)
+        except Exception:
+            # Losing stderr only costs diagnostics; stdout still drives the dashboard.
+            return
+
+    def _write_commands(self) -> None:
+        assert self._process.stdin is not None
+        while True:
+            payload = self._outbox.get()
+            if payload is None:
+                return
+            try:
+                self._process.stdin.write(payload)
+                self._process.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                self._set_error(f"Could not send a command to the training worker: {exc}")
+                return
 
     def send_command(self, command: Command | str) -> None:
         payload = encode_command(Command(command))
@@ -167,12 +217,10 @@ class WorkerProcessSource:
                 raise RuntimeError(self._error)
             if self._closed or self._process.poll() is not None:
                 raise RuntimeError("Training worker process is not running")
-            assert self._process.stdin is not None
-            try:
-                self._process.stdin.write(payload)
-                self._process.stdin.flush()
-            except (BrokenPipeError, OSError) as exc:
-                raise RuntimeError(f"Could not send {command} to training worker: {exc}") from exc
+        try:
+            self._outbox.put_nowait(payload)
+        except queue.Full as exc:
+            raise RuntimeError("Training worker command queue is full") from exc
 
     def snapshot(self) -> DashboardSnapshot:
         with self._lock:
@@ -183,7 +231,11 @@ class WorkerProcessSource:
         if error is not None:
             raise RuntimeError(error)
         if update is None:
-            raise RuntimeError("Training worker has not produced stats yet")
+            if time.monotonic() - self._started_at > self.ready_timeout:
+                raise RuntimeError(
+                    f"Training worker did not report within {self.ready_timeout:.0f} seconds"
+                )
+            raise SourceNotReady("the training worker has not reported yet")
 
         stats = update.stats
         worker_alive = self._process.poll() is None
@@ -225,6 +277,7 @@ class WorkerProcessSource:
             ),
             recent_events=recent_events,
             is_demo=True,
+            demo_sections=_DEMO_SECTIONS,
         )
 
     def close(self) -> None:
@@ -232,11 +285,11 @@ class WorkerProcessSource:
             if self._closed:
                 return
             self._closed = True
+        with contextlib.suppress(queue.Full):
+            self._outbox.put_nowait(None)
         if self._process.stdin is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._process.stdin.close()
-            except OSError:
-                pass
         if self._process.poll() is None:
             try:
                 self._process.wait(timeout=1.5)
@@ -246,10 +299,9 @@ class WorkerProcessSource:
                     self._process.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
                     self._process.kill()
-                    self._process.wait(timeout=1.5)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        self._process.wait(timeout=1.5)
         for stream in (self._process.stdout, self._process.stderr):
             if stream is not None:
-                try:
+                with contextlib.suppress(OSError):
                     stream.close()
-                except OSError:
-                    pass

@@ -33,15 +33,29 @@ in-process: it sends commands to the worker and displays streamed stats.
 There is exactly one protocol between GUI and worker: newline-delimited JSON
 over stdin/stdout, defined in `rocket_league_ai/communication/protocol.py`.
 
-- GUI → worker: `{"type":"command","command":"start"}` or
-  `{"type":"command","command":"stop"}`
-- worker → GUI: `{"type":"stats","stats":{...},"chart":{...}}`
+- GUI -> worker: `{"v":1,"type":"command","command":"start"}` or
+  `{"v":1,"type":"command","command":"stop"}`
+- worker -> GUI: `{"v":1,"type":"stats","stats":{...},"chart":{...}}`
+
+The version field is part of the wire format. A peer that receives a newer
+version refuses it with a clear error instead of guessing, so adding or renaming
+a field is a deliberate protocol bump (`PROTOCOL_VERSION`).
+
+The protocol carries `start` and `stop` only. Pause and resume are not in it, so
+the GUI does not offer those controls while a worker process is connected rather
+than showing buttons that cannot do anything.
+
+The worker reports elapsed time from a real clock, throughput as total steps
+over that elapsed time, and the remaining time from the configured iteration
+interval, so the dashboard numbers agree with each other.
 
 The worker is simulated/demo training, not real RLGym learning yet. Rewards,
-networks, checkpoints, evaluations, resources, and events remain demo data from
-`rocket_league_ai/dashboard/fake_data.py`, and the UI marks the snapshot as demo
-data. The fake in-memory source (`FakeDashboardSource`) is still used by tests.
-All other sidebar pages are honest "not implemented" placeholders.
+networks, checkpoints, evaluations, and resources still come from
+`rocket_league_ai/dashboard/fake_data.py`; those panels carry a `DEMO` chip, and
+so does every event row that comes from the template rather than from the live
+worker. The fake in-memory source (`FakeDashboardSource`) is still used by the
+demo flag and by tests. All other sidebar pages are honest "not implemented"
+placeholders.
 
 The integration tests run headless (`QT_QPA_PLATFORM=offscreen`) and exercise
 the full dashboard with the complete fake rewards/networks snapshot plus the

@@ -3,24 +3,30 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 # One JSON line per message over the worker's stdin/stdout.
-# GUI -> worker: {"type": "command", "command": "start" | "stop"}
-# worker -> GUI: {"type": "stats", "stats": {...}, "chart": {"iteration": int, "average_reward": float}}
+# GUI -> worker: {"v": 1, "type": "command", "command": "start" | "stop"}
+# worker -> GUI: {"v": 1, "type": "stats", "stats": {...}, "chart": {"iteration": int, "average_reward": float}}
+#
+# The version field is part of the wire format on purpose. Adding, renaming or
+# removing a field is a protocol change and must bump PROTOCOL_VERSION, so an
+# older peer refuses the message with a clear error instead of failing on an
+# unexpected key set.
+PROTOCOL_VERSION = 1
 
 
 class ProtocolError(ValueError):
     pass
 
 
-class Command(str, Enum):
+class Command(StrEnum):
     START = "start"
     STOP = "stop"
 
 
-class WorkerStatus(str, Enum):
+class WorkerStatus(StrEnum):
     RUNNING = "running"
     STOPPED = "stopped"
     COMPLETED = "completed"
@@ -79,12 +85,31 @@ def encode_command(command: Command) -> str:
         value = Command(command).value
     except ValueError as exc:
         raise ProtocolError(f"unknown command: {command!r}") from exc
-    return json.dumps({"type": "command", "command": value}, separators=(",", ":")) + "\n"
+    return (
+        json.dumps(
+            {"v": PROTOCOL_VERSION, "type": "command", "command": value}, separators=(",", ":")
+        )
+        + "\n"
+    )
+
+
+def _require_version(message: dict[str, Any]) -> None:
+    version = message.get("v", PROTOCOL_VERSION)
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ProtocolError("message version must be an integer")
+    if version > PROTOCOL_VERSION:
+        raise ProtocolError(
+            f"protocol version {version} is newer than this build supports "
+            f"({PROTOCOL_VERSION}); update the other side"
+        )
 
 
 def decode_command(line: str) -> Command:
     message = _load_object(line)
-    if set(message) != {"type", "command"} or message.get("type") != "command":
+    _require_version(message)
+    if set(message) != {"v", "type", "command"} and set(message) != {"type", "command"}:
+        raise ProtocolError("expected a command message with type and command")
+    if message.get("type") != "command":
         raise ProtocolError("expected a command message with type and command")
     value = message.get("command")
     if value not in (Command.START.value, Command.STOP.value):
@@ -94,6 +119,7 @@ def decode_command(line: str) -> Command:
 
 def encode_stats(update: StatsUpdate) -> str:
     payload = {
+        "v": PROTOCOL_VERSION,
         "type": "stats",
         "stats": {
             "status": update.stats.status.value,
@@ -131,7 +157,11 @@ def _require_number(value: Any, field: str, *, non_negative: bool = False) -> fl
 
 def decode_stats(line: str) -> StatsUpdate:
     message = _load_object(line)
-    if set(message) != {"type", "stats", "chart"} or message.get("type") != "stats":
+    _require_version(message)
+    keys = set(message)
+    if keys not in ({"v", "type", "stats", "chart"}, {"type", "stats", "chart"}):
+        raise ProtocolError("expected a stats message with stats and chart fields")
+    if message.get("type") != "stats":
         raise ProtocolError("expected a stats message with stats and chart fields")
 
     raw_stats = message.get("stats")
