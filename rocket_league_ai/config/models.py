@@ -131,6 +131,8 @@ class PPOConfig:
 @dataclass(frozen=True)
 class TrainingConfig:
     target_iterations: int = 1000
+    #: Timesteps one learner iteration collects before it updates the networks.
+    timesteps_per_iteration: int = 50_000
     parallel_envs: int = 8
     device: str = "cpu"
     seed: int | None = None
@@ -142,6 +144,8 @@ class TrainingConfig:
         problems: list[str] = []
         if self.target_iterations < 1:
             problems.append("target_iterations must be at least 1")
+        if self.timesteps_per_iteration < 1:
+            problems.append("timesteps_per_iteration must be at least 1")
         if not 1 <= self.parallel_envs <= 256:
             problems.append("parallel_envs must be between 1 and 256")
         if self.device not in DEVICES:
@@ -253,20 +257,10 @@ class ExperimentConfig:
         # The learner's own field names are read from the installed learner, so a
         # misspelled PPO key is reported wherever a config is checked, not only
         # where someone remembered to ask.
-        from rocket_league_ai.training.ppo import (
-            effective_overrides,
-            known_parameter_names_or_none,
-            optimizer_group_problems,
-            trajectory_parameter_problems,
-        )
+        from rocket_league_ai.training.ppo import parameter_problems, trajectory_parameter_problems
 
-        problems.extend(
-            PPOConfig(overrides=effective_overrides(self.training.ppo.overrides)).issues(
-                known_parameter_names_or_none()
-            )
-        )
+        problems.extend(parameter_problems(self.training.ppo.overrides))
         problems.extend(trajectory_parameter_problems(self.training.trajectory))
-        problems.extend(optimizer_group_problems(self.training.ppo.overrides))
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:

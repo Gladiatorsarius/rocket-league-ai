@@ -35,7 +35,11 @@ def _obs_tensor(obs_list: Any, *, dtype: Any, device: Any) -> Any:
     torch = _torch()
     if isinstance(obs_list, torch.Tensor):
         return obs_list.to(dtype=dtype, device=device)
-    return torch.as_tensor(obs_list, dtype=dtype, device=device)
+    import numpy as np
+
+    # The observations arrive as one array per agent. Stacking them once in numpy
+    # is far cheaper than letting torch build the batch element by element.
+    return torch.as_tensor(np.array(obs_list), dtype=dtype, device=device)
 
 
 _ADAPTER_CACHE: tuple[type, type] | None = None
@@ -77,8 +81,11 @@ def _adapter_classes() -> tuple[type, type]:
         def get_actions(self, agent_id_list: list[Any], obs_list: Any, **_kwargs: Any) -> tuple[Any, Any]:
             logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
             distribution = torch.distributions.Categorical(logits=logits)
-            actions = distribution.sample()
-            return actions, distribution.log_prob(actions)
+            sampled = distribution.sample()
+            # The library hands the chosen actions to the environment processes as
+            # one array per agent, in the shape its own discrete actor produces.
+            actions = sampled.cpu().numpy().reshape(-1, 1)
+            return actions, distribution.log_prob(sampled)
 
         def get_backprop_data(
             self, agent_id_list: Sequence[Any], obs_list: Any, action_list: Any, **_kwargs: Any
@@ -244,11 +251,18 @@ def build_agent_controller_config(config: ExperimentConfig) -> Any:
     from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
     from rlgym_learn_algos.ppo.ppo_learner import PPOLearnerConfigModel
 
+    device = _torch().device(config.training.device)
     settings: dict[str, Any] = {
         "run_name": config.name,
-        "learner_config": PPOLearnerConfigModel(**ppo.learner_parameters(config.training.ppo.overrides)),
+        "timesteps_per_iteration": config.training.timesteps_per_iteration,
+        "learner_config": PPOLearnerConfigModel(
+            device=device, **ppo.learner_parameters(config.training.ppo.overrides)
+        ),
         "experience_buffer_config": ExperienceBufferConfigModel(
-            trajectory_processor_config=trajectory_processor_config(config)
+            trajectory_processor_config=trajectory_processor_config(config),
+            # The library defaults this to a GPU; the experiment says which device
+            # the run has, and a machine without one must not be asked for it.
+            device=device,
         ),
     }
     if config.training.seed is not None:

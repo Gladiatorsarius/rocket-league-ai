@@ -1,0 +1,103 @@
+"""Checkpoints of a live run.
+
+The learning library writes a checkpoint into a timestamped folder inside the run
+folder: the actor-critic, the optimizers, the experience buffer, the metrics
+logger and its own counters. This module saves one through the library and puts
+the app's metadata beside it, so a checkpoint can be identified, resumed and
+evaluated without guessing what it was trained as.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from rocket_league_ai.config.models import ExperimentConfig
+from rocket_league_ai.environment.factory import EnvironmentSpaces
+from rocket_league_ai.training.checkpoints import (
+    METADATA_FILE,
+    Architecture,
+    CheckpointError,
+    CheckpointMetadata,
+    new_metadata,
+)
+from rocket_league_ai.training.controller import checkpoint_folder, save_agent_controller
+from rocket_league_ai.training.learner import selected_networks
+from rocket_league_ai.training.trainer import CheckpointRef
+
+
+def architecture_of(experiment: ExperimentConfig, spaces: EnvironmentSpaces) -> Architecture:
+    """What a checkpoint was trained as: the two networks and the spaces they take."""
+    actor, critic = selected_networks(experiment)
+    return Architecture(
+        actor=actor.key,
+        critic=critic.key,
+        obs_dim=spaces.obs_dim,
+        action_dim=spaces.action_dim,
+        action_space=spaces.action_space_type,
+    )
+
+
+class RunCheckpointWriter:
+    """Saves the run's checkpoints and describes each one as it lands.
+
+    It is the callable the trainer asks for a checkpoint, so a run's saves come
+    from the same place as its iterations.
+    """
+
+    def __init__(
+        self,
+        controller: Any,
+        *,
+        experiment: str,
+        architecture: Architecture,
+        environment_steps: Callable[[], int],
+        iteration_offset: int = 0,
+    ) -> None:
+        self._controller = controller
+        self._folder = Path(checkpoint_folder(controller))
+        self._experiment = experiment
+        self._architecture = architecture
+        self._environment_steps = environment_steps
+        # A resumed run counts its own iterations from zero, so the checkpoint it
+        # was given supplies the number it continues from.
+        self._iteration_offset = iteration_offset
+
+    def __call__(self, iteration: int, note: str = "") -> CheckpointRef:
+        before = self._folders()
+        save_agent_controller(self._controller)
+        written = self._folders() - before
+        if len(written) != 1:
+            raise CheckpointError(
+                f"saving the controller wrote {len(written)} checkpoint folders, expected exactly one"
+            )
+        folder = written.pop()
+        metadata = new_metadata(
+            folder.name,
+            self._experiment,
+            iteration + self._iteration_offset,
+            self._environment_steps(),
+            self._architecture,
+            notes=note,
+        )
+        (folder / METADATA_FILE).write_text(
+            json.dumps(metadata.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return CheckpointRef(id=folder.name, path=str(folder))
+
+    def metadata(self, checkpoint_id: str) -> CheckpointMetadata:
+        """Read one of this run's checkpoints back."""
+        return CheckpointMetadata.from_dict(
+            json.loads((self._folder / checkpoint_id / METADATA_FILE).read_text(encoding="utf-8"))
+        )
+
+    def _folders(self) -> set[Path]:
+        if not self._folder.is_dir():
+            return set()
+        return {
+            entry
+            for entry in self._folder.iterdir()
+            if entry.is_dir() and not entry.name.startswith(".")
+        }

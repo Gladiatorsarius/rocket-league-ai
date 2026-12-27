@@ -81,3 +81,35 @@ def test_an_action_of_the_wrong_shape_is_refused_not_silently_shortened():
         obs = obs[0]
     with pytest.raises(ValueError, match="shape"):
         env.step({agent: np.array([0, 0]) for agent in obs})
+
+
+def test_the_environment_builder_survives_the_pickle_the_library_sends_it_through():
+    """The library pickles a zero-argument callable into each environment process."""
+    import pickle
+
+    from rocket_league_ai.environment.process import create_environment, environment_builder
+
+    builder = environment_builder(
+        EnvironmentConfig(),
+        RewardConfig(
+            components=(RewardComponentConfig(name="constant", weight=1.0, params={"value": 0.5}),),
+            search_paths=FIXTURES,
+        ),
+    )
+
+    restored = pickle.loads(pickle.dumps(builder))
+
+    assert restored.func is create_environment, "the process needs a module-level function, not a closure"
+    spaces = probe_spaces(restored())
+    assert spaces.action_dim == 90
+
+
+def test_the_reward_modules_are_only_imported_inside_the_process():
+    """Building the callable is cheap; a missing registry is reported where it is used."""
+    from rocket_league_ai.environment.process import environment_builder
+    from rocket_league_ai.rewards.registry import RewardRegistryError
+
+    builder = environment_builder(EnvironmentConfig(), RewardConfig())
+
+    with pytest.raises(RewardRegistryError, match="no reward components are registered"):
+        builder()
