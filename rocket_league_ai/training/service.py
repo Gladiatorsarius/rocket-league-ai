@@ -123,10 +123,14 @@ class TrainerService:
             except queue.Empty:
                 continue
             if message is None:
-                # The pipe closed. A run already in progress is finished rather
-                # than abandoned, then the process exits.
+                # The pipe closed, which is what a dead supervisor looks like
+                # from here. A run in progress is stopped and saved rather than
+                # left stepping environments nobody can see.
                 stream_open = False
-                continue
+                if self._trainer.state is TrainerState.RUNNING:
+                    self._trainer.stop()
+                    self._trainer.save("supervisor went away")
+                break
             if not self.handle(message):
                 break
         return 0

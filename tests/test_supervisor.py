@@ -133,3 +133,37 @@ def test_starting_a_second_worker_under_a_live_name_is_refused() -> None:
 
     with pytest.raises(TransportError, match="already running"):
         supervisor.start("trainer", ["true"])
+
+
+def test_a_supervisor_that_is_stopping_starts_nothing_new() -> None:
+    supervisor = Supervisor()
+    supervisor.stop_all()
+
+    with pytest.raises(TransportError, match="is stopping"):
+        supervisor.start("trainer", ["true"])
+    with pytest.raises(TransportError, match="is stopping"):
+        supervisor.attach("trainer", WorkerProcess(FakeTransport()))
+
+
+def test_attaching_over_a_live_worker_is_refused() -> None:
+    supervisor = Supervisor()
+    attach(supervisor, "trainer", FakeTransport())
+
+    with pytest.raises(TransportError, match="already running"):
+        supervisor.attach("trainer", WorkerProcess(FakeTransport()))
+
+
+def test_one_worker_that_will_not_stop_does_not_strand_the_others() -> None:
+    class Stuck(FakeTransport):
+        def terminate(self) -> None:
+            raise OSError("cannot signal the process")
+
+    supervisor = Supervisor()
+    stuck = attach(supervisor, "stuck", Stuck())
+    trainer = attach(supervisor, "trainer", FakeTransport())
+
+    with pytest.raises(TransportError, match="could not stop stuck"):
+        supervisor.stop_all()
+
+    assert trainer.terminated is True
+    assert stuck.terminated is False

@@ -11,12 +11,10 @@ spawning anything.
 
 from __future__ import annotations
 
-import ctypes
 import os
 import queue
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -43,20 +41,6 @@ class Transport(Protocol):
     def terminate(self) -> None: ...
 
 
-def _parent_death_signal() -> None:
-    """Ask Linux to kill this process when its parent dies.
-
-    Without it a supervisor that crashes leaves its workers running, and a
-    training worker left alone keeps stepping environments nobody can see.
-    """
-    try:
-        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-    except (OSError, AttributeError):
-        # Not Linux, or no libc to call. The supervisor's own shutdown still
-        # stops the worker; this is only the backstop for a crash.
-        return
-
-
 class ProcessTransport:
     """A real worker process, with a reader thread so reading never blocks.
 
@@ -77,7 +61,6 @@ class ProcessTransport:
                 text=True,
                 bufsize=1,
                 start_new_session=True,
-                preexec_fn=_parent_death_signal if sys.platform.startswith("linux") else None,
             )
         except OSError as exc:
             raise TransportError(f"the worker could not be started: {exc}") from exc
@@ -132,22 +115,34 @@ class ProcessTransport:
             return
 
     def terminate(self) -> None:
+        """Stop the worker, and on POSIX its whole session with it.
+
+        A training worker spawns the environment processes, so stopping only the
+        worker would leave them behind. On Windows there is no process group to
+        signal from here, so the worker itself is stopped and its own shutdown
+        takes its children with it.
+        """
         if self._process.poll() is not None:
             return
+        if os.name == "nt" or not hasattr(os, "killpg"):
+            self._process.terminate()
+            self._wait_for_exit()
+            return
         self._signal_group(signal.SIGTERM)
-        try:
-            self._process.wait(timeout=5)
+        if self._wait_for_exit():
             return
-        except subprocess.TimeoutExpired:
-            pass
         self._signal_group(signal.SIGKILL)
+        # A process that ignores SIGKILL is out of our hands; poll() keeps
+        # reporting it as running rather than this pretending it stopped.
+        self._wait_for_exit()
+
+    def _wait_for_exit(self, timeout: float = 5.0) -> bool:
+        """Wait for the worker to go. True when it did, False when it did not."""
         try:
-            self._process.wait(timeout=5)
+            self._process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            # A process that ignores SIGKILL is out of our hands; the caller is
-            # told the worker is still running by poll(), rather than pretending
-            # it stopped.
-            return
+            return False
+        return True
 
 
 class WorkerProcess:

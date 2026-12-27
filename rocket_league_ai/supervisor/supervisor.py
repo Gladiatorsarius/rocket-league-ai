@@ -1,5 +1,10 @@
 """The supervisor: the one process the GUI talks to, and the workers it owns.
 
+The supervisor is its own process, never a thread inside the GUI. It owns
+worker processes, so its lifetime has to be independent of any window: a Qt
+thread that owns processes is a thread whose exit kills them, and a worker
+started from one can be signalled the moment that thread ends.
+
 It starts workers, passes commands to them, collects what they say, and makes
 sure that when it stops - by request or by a terminal interrupt - every worker
 it owns stops with it. A worker left behind would still be stepping
@@ -27,6 +32,8 @@ class Supervisor:
 
     def start(self, name: str, command: Sequence[str], *, cwd: str | None = None) -> WorkerProcess:
         """Start a worker process under this supervisor."""
+        if self._stopping:
+            raise TransportError("the supervisor is stopping; start a new one to run workers")
         if name in self._workers and self._workers[name].running:
             raise TransportError(f"a worker named {name!r} is already running")
         worker = WorkerProcess(ProcessTransport(command, cwd=cwd), name=name)
@@ -35,6 +42,10 @@ class Supervisor:
 
     def attach(self, name: str, worker: WorkerProcess) -> None:
         """Take ownership of a worker handle, so a caller can hand one over."""
+        if self._stopping:
+            raise TransportError("the supervisor is stopping; attach to a new one")
+        if name in self._workers and self._workers[name].running:
+            raise TransportError(f"a worker named {name!r} is already running")
         self._workers[name] = worker
 
     def worker(self, name: str) -> WorkerProcess:
@@ -47,10 +58,20 @@ class Supervisor:
         return {name: worker.running for name, worker in self._workers.items()}
 
     def stop_all(self) -> None:
-        """Stop every worker this supervisor owns."""
+        """Stop every worker this supervisor owns.
+
+        One worker that refuses to stop must not leave the others running, so
+        each stop is guarded and the failures are raised together at the end.
+        """
         self._stopping = True
-        for worker in self._workers.values():
-            worker.stop()
+        failures: list[str] = []
+        for name, worker in self._workers.items():
+            try:
+                worker.stop()
+            except Exception as exc:  # a stuck worker must not strand the rest
+                failures.append(f"{name}: {exc}")
+        if failures:
+            raise TransportError("could not stop " + "; ".join(failures))
 
     @property
     def stopping(self) -> bool:
