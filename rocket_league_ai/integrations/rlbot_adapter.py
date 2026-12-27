@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from rocket_league_ai.config.models import EnvironmentConfig
+from rocket_league_ai.environment.factory import OBSERVATION_CARS_PER_TEAM
 
 # The cooldown of the largest boost pad, used when a pad's timer is unknown.
 MAX_PAD_TIMER = 10.0
@@ -147,8 +148,7 @@ def build_obs_builder(config: EnvironmentConfig) -> Any:
     api = _rlgym_api()
     if config.obs_builder != "default_obs":
         raise AdapterError(f"the RLBot adapter only maps the default_obs layout, not {config.obs_builder!r}")
-    opponents = config.team_size if config.spawn_opponents else 0
-    return api["DefaultObs"](zero_padding=max(config.team_size, opponents))
+    return api["DefaultObs"](zero_padding=OBSERVATION_CARS_PER_TEAM)
 
 
 def _empty_car(team: int, api: dict[str, Any]) -> Any:

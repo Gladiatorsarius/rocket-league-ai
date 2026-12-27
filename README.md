@@ -1,12 +1,13 @@
 # Where you write your code
 
-Three files are yours, and the app runs with all three empty:
+Four files are yours, and the app runs with all four as they ship:
 
 | What | File | What to define |
 | --- | --- | --- |
 | Actor and critic | `rocket_league_ai/ai/networks.py` | `build_actor(obs_dim, action_dim)` and `build_critic(obs_dim)`, each returning a torch `nn.Module` |
 | Reward components | `rocket_league_ai/rewards/defaults.py` | classes carrying `name` and `category`, callable with `(state, shared_info)` |
 | PPO parameter values | `rocket_league_ai/training/ppo.py` | the `PPO_PARAMETERS` dict, by the learner's own parameter names |
+| Training packs | `rocket_league_ai/environment/packs.py` | `PACKS`, the starting setups a run mixes: kickoff, ground shot, empty goal and air ball ship as examples |
 
 Each file explains the exact signature, how it is found, and what the app does
 while it is empty: the networks and rewards pages say not written yet, training
@@ -21,6 +22,24 @@ Rocket League AI project for:
 - RLGym Rocket League physics simulation.
 - RLViser live physics rendering.
 - ML/AI learning is planned; no training implementation is included yet.
+
+## Training packs
+
+Every episode starts from one of the packs in
+`rocket_league_ai/environment/packs.py`, picked by that pack's `weight`, so a run
+mixes a kickoff with a ball rolling towards an open goal and a ball in the air
+instead of only ever seeing a kickoff. A pack says where the ball is, how fast it
+moves, where your car starts, how many teammates and opponents there are and
+where they start, how much randomness each start gets, and how often the pack
+comes up. The file explains every field and has a 2v2 example in its docstring.
+
+The observation is always sized for 3v3, so a pack can field one, two or three
+cars per team and the same network plays all of them. Evaluation and the observer
+still start at a kickoff, so checkpoints are compared and watched from the same
+start every time.
+
+A checkpoint trained before this (an observation of 92 for 1v1) no longer
+matches: the input is now 172 wide whatever the layout.
 
 ## Development
 

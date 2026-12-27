@@ -44,8 +44,8 @@ def test_the_spaces_come_out_the_same_as_the_training_environment():
     trained = probe_spaces(build_env(EnvironmentConfig(), reward_function()))
     adapted = spaces_for(EnvironmentConfig())
     assert (adapted.obs_dim, adapted.action_dim) == (trained.obs_dim, trained.action_dim)
-    assert (adapted.obs_dim, adapted.action_dim) == (92, 90)
-    assert adapted.describe() == "obs 92, action 90 (discrete)"
+    assert (adapted.obs_dim, adapted.action_dim) == (172, 90)
+    assert adapted.describe() == "obs 172, action 90 (discrete)"
 
 
 def test_an_unknown_observation_builder_is_named_not_defaulted():
@@ -56,7 +56,7 @@ def test_an_unknown_observation_builder_is_named_not_defaulted():
 def test_a_one_against_one_packet_maps_to_the_trained_layout():
     observer = PacketObserver(EnvironmentConfig())
     observation = observer.observe(packet(cars=[car(team=0), car(team=1)], ball_position=(230.0, -460.0, 93.0)), 0)
-    assert observation.shape == (92,)
+    assert observation.shape == (172,)
     assert np.allclose(observation[0:3], np.array([230.0, -460.0, 93.0]) * POS_COEF, atol=1e-6)
     assert np.allclose(observation[3:6], np.zeros(3))
 
@@ -70,13 +70,13 @@ def test_an_orange_car_sees_the_field_inverted():
     assert np.allclose(orange[2], blue[2], atol=1e-6)
 
 
-def test_a_match_wider_than_the_configuration_is_refused_with_both_sizes():
+def test_a_match_wider_than_the_observation_has_room_for_is_refused_with_both_sizes():
     observer = PacketObserver(EnvironmentConfig())
-    four_cars = [car(team=0), car(team=0), car(team=1), car(team=1)]
+    four_a_side = [car(team=team) for team in (0, 1) for _ in range(4)]
     with pytest.raises(DimensionMismatch) as error:
-        observer.observe(packet(cars=four_cars), 0)
+        observer.observe(packet(cars=four_a_side), 0)
     message = str(error.value)
-    assert "92" in message
+    assert "172" in message
     assert "team_size 1" in message
 
 

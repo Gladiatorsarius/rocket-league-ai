@@ -13,6 +13,12 @@ from typing import Any
 
 from rocket_league_ai.config.models import EnvironmentConfig
 from rocket_league_ai.environment.mutators import GravityMutator
+from rocket_league_ai.environment.training_packs import TrainingPack, TrainingPackMutator
+
+#: How many cars per team every observation is sized for. A run can start
+#: episodes with fewer cars than this, so the same network plays a drill with one
+#: car and a 3v3 match, and a checkpoint stays usable when the layout changes.
+OBSERVATION_CARS_PER_TEAM = 3
 
 
 class EnvironmentError(RuntimeError):
@@ -66,12 +72,23 @@ def _require_rlgym() -> dict[str, Any]:
     }
 
 
-def build_env(config: EnvironmentConfig, reward_fn: Any, *, renderer: Any = None) -> Any:
+def build_env(
+    config: EnvironmentConfig,
+    reward_fn: Any,
+    *,
+    renderer: Any = None,
+    packs: tuple[TrainingPack, ...] = (),
+) -> Any:
     """Build the RLGym environment the configuration describes.
 
     ``renderer`` is passed straight to RLGym. The observer uses it to attach its
     own viewer after the snapshot has been validated; everything else leaves it
     unset.
+
+    ``packs`` are the starting setups a training run mixes. Without them every
+    episode starts at a kickoff with the configured team sizes, which is what
+    evaluation and the observer need: they compare or watch a checkpoint and the
+    start has to be the same every time.
     """
     pieces = _require_rlgym()
     if config.obs_builder != "default_obs":
@@ -81,12 +98,15 @@ def build_env(config: EnvironmentConfig, reward_fn: Any, *, renderer: Any = None
 
     team_size = config.team_size
     opponents = team_size if config.spawn_opponents else 0
-    obs_builder = pieces["DefaultObs"](zero_padding=max(team_size, opponents))
-    state_mutator = pieces["MutatorSequence"](
-        pieces["FixedTeamSizeMutator"](blue_size=team_size, orange_size=opponents),
-        pieces["KickoffMutator"](),
-        GravityMutator(config.gravity),
-    )
+    obs_builder = pieces["DefaultObs"](zero_padding=OBSERVATION_CARS_PER_TEAM)
+    if packs:
+        start = TrainingPackMutator(packs, pieces["FixedTeamSizeMutator"])
+    else:
+        start = pieces["MutatorSequence"](
+            pieces["FixedTeamSizeMutator"](blue_size=team_size, orange_size=opponents),
+            pieces["KickoffMutator"](),
+        )
+    state_mutator = pieces["MutatorSequence"](start, GravityMutator(config.gravity))
     truncation = pieces["AnyCondition"](
         pieces["TimeoutCondition"](config.max_episode_seconds),
         pieces["NoTouchTimeoutCondition"](config.no_touch_timeout_seconds),

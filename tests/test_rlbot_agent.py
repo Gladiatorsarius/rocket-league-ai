@@ -49,7 +49,7 @@ def config(**overrides) -> ExperimentConfig:
     return dataclasses.replace(base, **overrides) if overrides else base
 
 
-def standin_actor(obs_dim: int = 92, action_dim: int = 90):
+def standin_actor(obs_dim: int = 172, action_dim: int = 90):
     from rocket_league_ai.ai.registry import build_network, discover_networks
 
     entry = next(entry for entry in discover_networks(FIXTURES) if entry.role == "actor")
@@ -60,7 +60,7 @@ def write_checkpoint(
     experiment_dir: Path,
     checkpoint_id: str = "cp-0001",
     *,
-    obs_dim: int = 92,
+    obs_dim: int = 172,
     action_dim: int = 90,
     actor: str = "standins:build_actor",
     with_snapshot: bool = True,
@@ -157,7 +157,7 @@ def test_a_snapshot_loads_and_plays(tmp_path: Path):
     directory = write_checkpoint(tmp_path)
     snapshot = load_snapshot(directory, config(), spaces_for(EnvironmentConfig()))
     assert snapshot.id == "cp-0001"
-    action = snapshot.act(__import__("numpy").zeros(92, dtype="float32"))
+    action = snapshot.act(__import__("numpy").zeros(172, dtype="float32"))
     assert 0 <= action < ACTION_DIM
 
 
@@ -167,7 +167,7 @@ def test_a_snapshot_trained_for_other_spaces_is_refused(tmp_path: Path):
         load_snapshot(directory, config(), spaces_for(EnvironmentConfig()))
     message = str(error.value)
     assert "obs 132" in message
-    assert "obs 92" in message
+    assert "obs 172" in message
 
 
 def test_an_actor_that_is_not_registered_is_refused_with_the_registered_keys(tmp_path: Path):
@@ -201,15 +201,15 @@ def test_metadata_without_dimensions_says_what_the_architecture_must_hold(tmp_pa
 
 
 def test_weights_that_do_not_fit_the_actor_are_refused(tmp_path: Path):
-    directory = write_checkpoint(tmp_path, obs_dim=92, action_dim=90)
-    torch.save(standin_actor(92, 7).state_dict(), directory / "snapshot.pt")
+    directory = write_checkpoint(tmp_path, obs_dim=172, action_dim=90)
+    torch.save(standin_actor(172, 7).state_dict(), directory / "snapshot.pt")
     with pytest.raises(CheckpointIncompatible, match="do not fit"):
         load_snapshot(directory, config(), spaces_for(EnvironmentConfig()))
 
 
 def test_a_pickled_module_is_refused_instead_of_unpickled(tmp_path: Path):
     directory = write_checkpoint(tmp_path, with_snapshot=False)
-    torch.save(standin_actor(92, 90), directory / "snapshot.pt")
+    torch.save(standin_actor(172, 90), directory / "snapshot.pt")
     with pytest.raises(CheckpointIncompatible, match="state dict"):
         load_snapshot(directory, config(), spaces_for(EnvironmentConfig()))
 
@@ -252,8 +252,9 @@ def test_a_packet_wider_than_the_snapshot_is_refused_while_playing(tmp_path: Pat
     write_checkpoint(tmp_path, "cp-0001")
     policy = SnapshotPolicy(config(), tmp_path, poll_seconds=0.0)
     assert policy.load()
+    four_a_side = packet(cars=[car(team=team) for team in (0, 1) for _ in range(4)])
     with pytest.raises(DimensionMismatch):
-        policy.act(packet(cars=[car(team=0), car(team=0), car(team=1), car(team=1)]), 0)
+        policy.act(four_a_side, 0)
 
 
 def test_being_placed_elsewhere_than_configured_is_reported():
@@ -388,13 +389,13 @@ def test_the_layout_warnings_are_reported_once_at_startup(tmp_path: Path, monkey
 def test_a_mapping_error_is_logged_once_per_reason_not_once_per_tick(tmp_path: Path, monkeypatch):
     logger = RecordingLogger()
     agent = agent_playing(tmp_path, monkeypatch, logger)
-    four_cars = packet(cars=[car(team=0), car(team=0), car(team=1), car(team=1)])
-    agent.get_output(four_cars)
-    agent.get_output(four_cars)
-    agent.get_output(four_cars)
+    eight_cars = packet(cars=[car(team=team) for team in (0, 1) for _ in range(4)])
+    agent.get_output(eight_cars)
+    agent.get_output(eight_cars)
+    agent.get_output(eight_cars)
     errors = [message for message in logger.messages("error") if "cannot map this tick" in message]
     assert len(errors) == 1
-    assert "92" in errors[0]
+    assert "172" in errors[0]
 
 
 def test_a_missing_configuration_is_reported_once_and_not_retried(tmp_path: Path, monkeypatch):

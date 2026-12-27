@@ -41,8 +41,9 @@ These are filled with the documented default and reported by
 
 Two consequences worth knowing before a match:
 
-1. Train with `spawn_opponents` on. With it off, the opponent slots were always
-   zeros during training, and the adapter fills them with a real car.
+1. Train with a pack that fields opponents; the kickoff pack does. A pack with no
+   opponents leaves their slots as zeros during training, and the adapter fills
+   them with a real car.
 2. The jump and flip block is partly unavailable, so a policy that leans on it
    will behave differently in game than in training.
 
@@ -114,7 +115,7 @@ line is covered by tests against fake packets and a stand-in network.
 Run these in order, on a machine with the game installed:
 
 1. `uv sync` in the project, then `uv run python -c "from rocket_league_ai.integrations.rlbot_agent import rlbot_status; print(rlbot_status().describe())"` - it must print `RLBot 1.68.0` or another supported version, with no problem.
-2. Train a short run with `spawn_opponents` on, for the layout you will play (for example `team_size 1`), until at least one checkpoint is published. Check `checkpoints/LATEST` names a directory and that directory has `state.pt`, `snapshot.pt` and `metadata.json`.
+2. Train a short run with a pack that fields opponents (the kickoff pack does) until at least one checkpoint is published. The observation is sized for 3v3, so the layout you play does not have to be the one a pack fields. Check `checkpoints/LATEST` names a directory and that directory has `state.pt`, `snapshot.pt` and `metadata.json`.
 3. Print the diagnostics for the experiment (`experiments/<name>` is the experiment directory):
    ```
    uv run python -c "from rocket_league_ai.config.io import load_config; from rocket_league_ai.integrations.rlbot_agent import diagnose; c = load_config('experiments/<name>/config.json'); print(*(d.describe() for d in diagnose(c, 'experiments/<name>')), sep='\n')"
