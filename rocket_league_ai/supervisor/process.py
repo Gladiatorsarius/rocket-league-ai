@@ -11,10 +11,12 @@ spawning anything.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import queue
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -41,6 +43,20 @@ class Transport(Protocol):
     def terminate(self) -> None: ...
 
 
+def _parent_death_signal() -> None:
+    """Ask Linux to kill this process when its parent dies.
+
+    Without it a supervisor that crashes leaves its workers running, and a
+    training worker left alone keeps stepping environments nobody can see.
+    """
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        # Not Linux, or no libc to call. The supervisor's own shutdown still
+        # stops the worker; this is only the backstop for a crash.
+        return
+
+
 class ProcessTransport:
     """A real worker process, with a reader thread so reading never blocks.
 
@@ -61,6 +77,7 @@ class ProcessTransport:
                 text=True,
                 bufsize=1,
                 start_new_session=True,
+                preexec_fn=_parent_death_signal if sys.platform.startswith("linux") else None,
             )
         except OSError as exc:
             raise TransportError(f"the worker could not be started: {exc}") from exc
