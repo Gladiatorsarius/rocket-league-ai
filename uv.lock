@@ -576,6 +576,49 @@ wheels = [
 ]
 
 [[package]]
+name = "pyqt6"
+version = "6.12.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyqt6-qt6" },
+    { name = "pyqt6-sip" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7d/3a/3292d889d083f3edc9604d1a3d9c9b8d418239657c81eb93d55922cc0ae3/pyqt6-6.12.2.tar.gz", hash = "sha256:204397b3bdb604f675f196701136891aad757484945b76a69d6545819d07c903", size = 1100806, upload-time = "2026-12-21T14:49:44.52Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c7/8d/7e47610317a4efb27792a16872ff46315c13ca8129cc8cdd16b113bcfe4b/pyqt6-6.12.2-cp310-abi3-macosx_14_0_universal2.whl", hash = "sha256:7bd0a4707ff424783ac25ded4b1d4f759e2fa4300ab986d50f50b7b9ddbb53a0", size = 12760269, upload-time = "2026-12-21T14:49:21.366Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/4c/5c0afc82bec7248449da21771dbb02e34c91b513cb8744521cc7f4ac4c44/pyqt6-6.12.2-cp310-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:aa4248c59ce457e597cc78efcbd2c16eafa072c875c865acda21de590548a03a", size = 8546210, upload-time = "2026-12-21T14:49:26.296Z" },
+    { url = "https://files.pythonhosted.org/packages/99/e8/bc0bfc455de995781c9073a635ae1af81aea4e35a1d877d978af9a905430/pyqt6-6.12.2-cp310-abi3-manylinux_2_39_aarch64.whl", hash = "sha256:34606ea4c85960b2ee2491af0e3a7864ed1b7b2c49392c8a6388da5054d3f649", size = 8562626, upload-time = "2026-12-21T14:49:32.028Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/c9/5c214080b8194cc060581d2664f8839ff30626b90e70fb2e802537d27d75/pyqt6-6.12.2-cp310-abi3-win_amd64.whl", hash = "sha256:430cfc8caa269fe323bf5e30027702c1994c2d8a0984ae91e2d6f87946d54b7c", size = 7216577, upload-time = "2026-12-21T14:49:37.689Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/83/afd37a48dc0df483337f2d0405a4ab47bda82f708a5bd4349311dcb43629/pyqt6-6.12.2-cp310-abi3-win_arm64.whl", hash = "sha256:ad200e7e7a07d5a46f58a942dffe1c5422bf2a84ad017dc7d476bec6c87a4c6a", size = 6140388, upload-time = "2026-12-21T14:49:42.615Z" },
+]
+
+[[package]]
+name = "pyqt6-qt6"
+version = "6.12.1"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8f/81/6f1976a8c2bbfb5c8a7f282d25864ddbf9cd7aa4da8c8cf0b75796f3838a/pyqt6_qt6-6.12.1-py3-none-macosx_10_14_x86_64.whl", hash = "sha256:2281045392c42924108d954b66f7dbd2b4f4c87f16c2dac5ee54c7be285d1a99", size = 69600237, upload-time = "2026-11-24T21:17:31.578Z" },
+    { url = "https://files.pythonhosted.org/packages/55/d1/0a06fbe3bd62fae4f20c1d8553f0586a239381d011e29354e3ab44fd1903/pyqt6_qt6-6.12.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:79ffa2afd4d196bd24ea91c798927b047f15a2cda24fdcab5b1b96df2c84d1ef", size = 63521363, upload-time = "2026-11-24T21:18:19.601Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/eb/4540b5d63a68629b62acb02c4163becdd8d41dca6784fa0fc7feffec6ca5/pyqt6_qt6-6.12.1-py3-none-manylinux_2_34_x86_64.whl", hash = "sha256:33208952342131e0477a461e31c654b679fa71b2b32af96422587ed0ea3e47ca", size = 88791593, upload-time = "2026-11-24T21:18:55.62Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/92/f38f9a1fe007458cce9d2936bfdae57851bc3c3f0c8412923a73c24d00b0/pyqt6_qt6-6.12.1-py3-none-manylinux_2_39_aarch64.whl", hash = "sha256:d33dbe32aa5bd9d49dba3ca65b1b96875bf9888447ec3b291253725cad5b7cb2", size = 89623542, upload-time = "2026-11-24T21:19:37.566Z" },
+    { url = "https://files.pythonhosted.org/packages/28/c6/26fd9524059e71a2ae89c5c8bd7e8f2358e49641b0273471e3f9ad13f902/pyqt6_qt6-6.12.1-py3-none-win_amd64.whl", hash = "sha256:1ab5f90b863cbc074f8f097a9ddf8bfff7efa6a3048e4bb59bb94fc904a5ac91", size = 77883468, upload-time = "2026-11-24T21:20:54.195Z" },
+    { url = "https://files.pythonhosted.org/packages/96/93/1b8932e71642fb37b018644c1af52af61e2b02ea980e03a658c48e3344fe/pyqt6_qt6-6.12.1-py3-none-win_arm64.whl", hash = "sha256:2a5fcffb71a07cb434485004fd7ad83e76766de08142cc30802f9fd386f00ecb", size = 63163844, upload-time = "2026-11-24T21:21:25.454Z" },
+]
+
+[[package]]
+name = "pyqt6-sip"
+version = "13.13.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/7d/a0793b5d2c3554f2b746c8d48af9eefe8fcb97ed5f6c77f9aa66073eb601/pyqt6_sip-13.13.2.tar.gz", hash = "sha256:a71f0dee08c8a89399bb7c1573de04a54a8c72eeef14cc21385b8a3c11976efa", size = 95327, upload-time = "2026-12-18T16:59:47.733Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3b/17/9607bb8e59e06781c248cba8bf6b286541cb179af631d09b3378681defcf/pyqt6_sip-13.13.2-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:c5ecf79163953093fdc846dcf8657705b50df207fbac063067e3da0f7002b9fd", size = 113504, upload-time = "2026-12-18T16:59:18.969Z" },
+    { url = "https://files.pythonhosted.org/packages/58/fc/8033293b484eac973b6ee44d39718bd110c0b2a1c2f352f369ed8433539d/pyqt6_sip-13.13.2-cp311-cp311-manylinux1_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:fce2c29a26686b2b0b5d3c2580dfff04590a326a350ab4a5867bbbacc4b85f28", size = 297504, upload-time = "2026-12-18T16:59:21.431Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/53/1dbcc99c724b6d0c450e13a0661356c98800c9f219958c565ff42e02cefb/pyqt6_sip-13.13.2-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:205b2672bd068194719f759ef7c9ec09db0e072c38cc09af61365565fe04005d", size = 322175, upload-time = "2026-12-18T16:59:20.222Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/d6/34c8b1bba739fd54124c765a071d98ed3c2dda7aef49f9dd7b864efbeccf/pyqt6_sip-13.13.2-cp311-cp311-win_amd64.whl", hash = "sha256:654b3d033af6b2d4eb7db1be331d7d2f335f79a2000f42df1f3e44fc73218d6d", size = 54513, upload-time = "2026-12-18T16:59:22.329Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/d4/1e41497817be5bcb147c810c908f36735544f3a3ed6449f1483b33489313/pyqt6_sip-13.13.2-cp311-cp311-win_arm64.whl", hash = "sha256:f7af6287d1453885b3ba7019bf7b5fa608fbccb091543ff1e3a9790184958d7c", size = 48890, upload-time = "2026-12-18T16:59:23.251Z" },
+]
+
+[[package]]
 name = "pysocks"
 version = "1.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -754,6 +797,7 @@ name = "rocket-league-ai"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "pyqt6" },
     { name = "pytest" },
     { name = "rlbot" },
     { name = "rlgym" },
@@ -765,6 +809,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "pyqt6", specifier = ">=6.12.2" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "rlbot", specifier = ">=1.68.0" },
     { name = "rlgym", specifier = ">=2.0.1" },
