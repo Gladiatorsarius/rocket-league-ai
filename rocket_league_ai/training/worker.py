@@ -19,6 +19,11 @@ from rocket_league_ai.communication.protocol import (
     encode_stats,
 )
 
+#: Environment steps one simulated iteration accounts for, per environment.
+STEPS_PER_ITERATION = 208
+#: Episodes one simulated iteration completes, across all environments.
+EPISODES_PER_ITERATION = 8.4
+
 
 def _read_commands(input_stream: TextIO, commands: queue.Queue[Command | None]) -> None:
     try:
@@ -37,32 +42,51 @@ def _read_commands(input_stream: TextIO, commands: queue.Queue[Command | None]) 
 
 
 class TrainingWorker:
-    """Simulated training worker used until real RLGym training is connected."""
+    """Simulated training worker used until real RLGym training is connected.
+
+    The reported numbers are consistent with each other: elapsed time is real
+    wall-clock time spent running, throughput is total steps over that time, and
+    the remaining time is the remaining iterations at the configured interval.
+    """
 
     def __init__(
         self,
         *,
         worker_index: int = 0,
-        start_iteration: int = 1280,
+        start_iteration: int = 0,
         target_iterations: int = 2000,
         interval: float = 0.25,
         environments: int = 16,
-        initial_elapsed_seconds: float = 12120.0,
+        initial_elapsed_seconds: float = 0.0,
     ) -> None:
         self._worker_index = worker_index
-        self._start_iteration = start_iteration
-        self._target_iterations = max(start_iteration, target_iterations)
+        self._start_iteration = max(0, start_iteration)
+        self._target_iterations = max(self._start_iteration, target_iterations)
         self._interval = max(0.001, interval)
         self._environments = max(1, environments)
         self._initial_elapsed = max(0.0, initial_elapsed_seconds)
-        if self._start_iteration > 0 and self._initial_elapsed > 0:
-            self._seconds_per_iteration = self._initial_elapsed / self._start_iteration
-        else:
-            self._seconds_per_iteration = max(0.5, self._interval)
-        self._iteration = start_iteration
-
-    def _reset(self) -> None:
         self._iteration = self._start_iteration
+        self._elapsed_seconds = self._initial_elapsed
+        self._running_since: float | None = None
+
+    def _elapsed(self) -> float:
+        if self._running_since is None:
+            return self._elapsed_seconds
+        return self._elapsed_seconds + (time.monotonic() - self._running_since)
+
+    def _start_clock(self) -> None:
+        if self._running_since is None:
+            self._running_since = time.monotonic()
+
+    def _stop_clock(self) -> None:
+        if self._running_since is not None:
+            self._elapsed_seconds += time.monotonic() - self._running_since
+            self._running_since = None
+
+    def _restart(self) -> None:
+        self._iteration = self._start_iteration
+        self._elapsed_seconds = self._initial_elapsed
+        self._running_since = None
 
     def _average_reward(self) -> float:
         span = max(1, self._target_iterations - self._start_iteration)
@@ -74,22 +98,18 @@ class TrainingWorker:
 
     def _stats(self, status: WorkerStatus) -> TrainingStats:
         iteration = self._iteration
-        total_steps = iteration * self._environments * 208
-        total_episodes = int(iteration * 8.4)
-        elapsed = self._initial_elapsed + max(0, iteration - self._start_iteration) * self._seconds_per_iteration
-        if elapsed > 0:
-            steps_per_second = total_steps / elapsed
-        else:
-            steps_per_second = 0.0
+        total_steps = iteration * self._environments * STEPS_PER_ITERATION
+        total_episodes = int(iteration * EPISODES_PER_ITERATION)
+        elapsed = self._elapsed()
+        steps_per_second = total_steps / elapsed if elapsed > 0 else 0.0
         remaining = max(0, self._target_iterations - iteration)
-        eta_seconds = remaining * self._seconds_per_iteration
         return TrainingStats(
             status=status,
             ppo_iteration=iteration,
             total_environment_steps=total_steps,
             total_episodes=total_episodes,
             elapsed_seconds=elapsed,
-            eta_seconds=eta_seconds,
+            eta_seconds=remaining * self._interval,
             steps_per_second=steps_per_second,
             average_training_reward=self._average_reward(),
             parallel_environments=self._environments,
@@ -123,6 +143,7 @@ class TrainingWorker:
                         if self._iteration >= self._target_iterations:
                             self._iteration = self._target_iterations
                             running = False
+                            self._stop_clock()
                             self._emit(output_stream, WorkerStatus.COMPLETED)
                         else:
                             self._emit(output_stream, WorkerStatus.RUNNING)
@@ -136,28 +157,27 @@ class TrainingWorker:
                 break
             if command is Command.START:
                 if not running:
-                    self._reset()
+                    if self._iteration >= self._target_iterations:
+                        self._restart()
+                    self._start_clock()
                     running = True
                     self._emit(output_stream, WorkerStatus.RUNNING)
-                    if self._iteration >= self._target_iterations:
-                        running = False
-                        self._emit(output_stream, WorkerStatus.COMPLETED)
             elif command is Command.STOP:
                 if running:
                     running = False
-                    self._emit(output_stream, WorkerStatus.STOPPED)
-                else:
-                    self._emit(output_stream, WorkerStatus.STOPPED)
+                    self._stop_clock()
+                self._emit(output_stream, WorkerStatus.STOPPED)
+        self._stop_clock()
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Rocket League AI simulated training worker")
     parser.add_argument("--worker-index", type=int, default=0)
-    parser.add_argument("--start-iteration", type=int, default=1280)
+    parser.add_argument("--start-iteration", type=int, default=0)
     parser.add_argument("--target-iterations", type=int, default=2000)
     parser.add_argument("--interval", type=float, default=0.25)
     parser.add_argument("--environments", type=int, default=16)
-    parser.add_argument("--initial-elapsed", type=float, default=12120.0)
+    parser.add_argument("--initial-elapsed", type=float, default=0.0)
     return parser.parse_args(argv)
 
 

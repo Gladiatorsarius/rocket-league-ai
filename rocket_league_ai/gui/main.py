@@ -5,6 +5,7 @@ import sys
 from typing import cast
 
 from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -20,7 +21,7 @@ from PyQt6.QtWidgets import (
 
 from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
-from rocket_league_ai.dashboard.models import DashboardDataSource
+from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
@@ -177,6 +178,11 @@ class MainWindow(QMainWindow):
     def refresh_dashboard(self, *, quiet: bool = False) -> None:
         try:
             snapshot = self.data_source.snapshot()
+        except SourceNotReady:  # a worker that has not spoken yet is not a failure
+            self.dashboard.disable_controls()
+            if not quiet:
+                self._show_status("Waiting for the training worker to report.", 4000)
+            return
         except Exception as exc:  # keep the GUI alive and surface the failure
             self.last_refresh_error = exc
             self.dashboard.show_error(str(exc))
@@ -219,6 +225,13 @@ class MainWindow(QMainWindow):
             return
         self._show_status(f"{label} command sent to the training worker.", 6000)
 
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        self._poll_timer.stop()
+        close = getattr(self.data_source, "close", None)
+        if callable(close):
+            close()
+        super().closeEvent(event)
+
 
 def _join_commands(commands: frozenset[str]) -> str:
     names = sorted(command.capitalize() for command in commands)
@@ -227,14 +240,6 @@ def _join_commands(commands: frozenset[str]) -> str:
     if len(names) == 1:
         return names[0]
     return f"{', '.join(names[:-1])} and {names[-1]}"
-
-
-    def closeEvent(self, event) -> None:
-        self._poll_timer.stop()
-        close = getattr(self.data_source, "close", None)
-        if callable(close):
-            close()
-        super().closeEvent(event)
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
