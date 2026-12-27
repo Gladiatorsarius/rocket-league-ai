@@ -1,0 +1,186 @@
+"""Turning what the workers say into the snapshot the GUI reads.
+
+The events are the record: a status, a metrics point, a checkpoint. This module
+keeps them in order and answers the one question the pages ask, which is what is
+true right now. Nothing here measures anything itself - the resources and the
+process states are handed in - so a value that could not be measured stays
+absent or says unavailable instead of being invented.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from rocket_league_ai.communication.messages import Message
+from rocket_league_ai.config.models import ExperimentConfig
+from rocket_league_ai.dashboard.models import (
+    DashboardEvent,
+    DashboardSnapshot,
+    ProcessInfo,
+    ResourceUsage,
+    RewardComponent,
+    RewardPoint,
+    Severity,
+    TrainingStatus,
+)
+
+#: How many events the pages keep for the log panel.
+RECENT_EVENT_LIMIT = 50
+
+
+def _status_of(value: str) -> TrainingStatus:
+    try:
+        return TrainingStatus(value)
+    except ValueError:
+        return TrainingStatus.IDLE
+
+
+def _severity_of(message_type: str, payload: dict) -> Severity:
+    if message_type == "error":
+        return Severity.ERROR
+    if message_type == "log":
+        level = payload.get("level", "info")
+        return Severity(level) if level in ("info", "warning", "error") else Severity.INFO
+    return Severity.INFO
+
+
+@dataclass
+class EventStore:
+    """Everything the workers have reported, in the order they reported it."""
+
+    status: TrainingStatus = TrainingStatus.IDLE
+    detail: str = ""
+    iteration: int = 0
+    environment_steps: int = 0
+    episodes: int = 0
+    average_reward: float | None = None
+    reward_history: list[RewardPoint] = field(default_factory=list)
+    checkpoints: list[str] = field(default_factory=list)
+    events: list[DashboardEvent] = field(default_factory=list)
+    started_at: datetime | None = None
+    last_event_at: datetime | None = None
+
+    def apply(self, message: Message, *, source: str = "trainer", now: datetime | None = None) -> None:
+        """Take one worker event into the record."""
+        timestamp = now or datetime.now(UTC)
+        payload = message.payload
+        if self.started_at is None:
+            self.started_at = timestamp
+        self.last_event_at = timestamp
+
+        if message.type == "status":
+            self.status = _status_of(str(payload.get("status", "")))
+            self.detail = str(payload.get("detail", ""))
+        elif message.type == "metrics":
+            values = payload.get("metrics", {})
+            if isinstance(values, dict):
+                iteration = values.get("iteration")
+                if isinstance(iteration, (int, float)):
+                    self.iteration = int(iteration)
+                steps = values.get("timesteps")
+                if isinstance(steps, (int, float)):
+                    self.environment_steps += int(steps)
+                episodes = values.get("episodes")
+                if isinstance(episodes, (int, float)):
+                    self.episodes += int(episodes)
+                reward = values.get("average_reward")
+                if isinstance(reward, (int, float)):
+                    self.average_reward = float(reward)
+                    self.reward_history.append(RewardPoint(iteration=self.iteration, average_reward=float(reward)))
+        elif message.type == "checkpoint_saved":
+            identifier = payload.get("checkpoint")
+            if isinstance(identifier, str):
+                self.checkpoints.append(identifier)
+        elif message.type in ("log", "error"):
+            self.events.append(
+                DashboardEvent(
+                    timestamp=timestamp,
+                    severity=_severity_of(message.type, payload),
+                    source=str(payload.get("source", source)),
+                    message=str(payload.get("message", "")),
+                )
+            )
+        if len(self.events) > RECENT_EVENT_LIMIT:
+            self.events = self.events[-RECENT_EVENT_LIMIT:]
+
+    @property
+    def elapsed_seconds(self) -> float:
+        if self.started_at is None or self.last_event_at is None:
+            return 0.0
+        return max(0.0, (self.last_event_at - self.started_at).total_seconds())
+
+    @property
+    def steps_per_second(self) -> float:
+        elapsed = self.elapsed_seconds
+        return self.environment_steps / elapsed if elapsed > 0 else 0.0
+
+
+def build_snapshot(
+    store: EventStore,
+    config: ExperimentConfig,
+    *,
+    training_process: ProcessInfo,
+    observer_process: ProcessInfo,
+    resources: ResourceUsage,
+    latest_checkpoint: object | None = None,
+    best_checkpoint: object | None = None,
+    latest_evaluation: object | None = None,
+    best_evaluation: object | None = None,
+) -> DashboardSnapshot:
+    """The snapshot the pages read, built from the record and the configuration."""
+    target = config.training.target_iterations
+    remaining = max(0, target - store.iteration)
+    if store.iteration <= 0:
+        # Nothing has run yet, so there is no rate to estimate from.
+        eta = None
+    elif remaining == 0:
+        eta = 0.0
+    else:
+        eta = remaining / (store.iteration / max(store.elapsed_seconds, 1e-9))
+    return DashboardSnapshot(
+        experiment_name=config.name,
+        experiment_description=config.description,
+        training_status=store.status,
+        ppo_iteration=store.iteration,
+        target_iterations=target,
+        total_environment_steps=store.environment_steps,
+        total_episodes=store.episodes,
+        elapsed_seconds=store.elapsed_seconds,
+        eta_seconds=eta,
+        steps_per_second=store.steps_per_second,
+        parallel_environments=config.training.parallel_envs,
+        average_training_reward=store.average_reward if store.average_reward is not None else 0.0,
+        reward_history=tuple(store.reward_history),
+        latest_checkpoint=latest_checkpoint,  # type: ignore[arg-type]
+        best_checkpoint=best_checkpoint,  # type: ignore[arg-type]
+        latest_evaluation=latest_evaluation,  # type: ignore[arg-type]
+        best_evaluation=best_evaluation,  # type: ignore[arg-type]
+        resources=resources,
+        training_process=training_process,
+        observer_process=observer_process,
+        recent_events=tuple(store.events),
+        reward_configuration=_describe_rewards(config),
+        rewards=tuple(
+            RewardComponent(
+                name=component.name,
+                category="",
+                weight=component.weight,
+                enabled=component.enabled,
+                contribution=0.0,
+                description="",
+            )
+            for component in config.rewards.components
+        ),
+        networks=(),
+        latest_log_path="",
+        is_demo=False,
+        demo_sections=(),
+    )
+
+
+def _describe_rewards(config: ExperimentConfig) -> str:
+    enabled = config.rewards.enabled_components()
+    if not enabled:
+        return "no reward component is configured, and training refuses to start without one"
+    return ", ".join(f"{component.name} x{component.weight:g}" for component in enabled)
