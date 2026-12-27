@@ -90,3 +90,19 @@ def test_two_saves_are_two_checkpoints(tmp_path):
 
     assert first.id != second.id
     assert writer.metadata(second.id).iteration == 2
+
+
+def test_a_resumed_run_continues_the_iteration_numbering(tmp_path):
+    directory = write_networks(tmp_path)
+    controller, config = loaded_controller(directory)
+    writer = RunCheckpointWriter(
+        controller,
+        experiment="run",
+        architecture=architecture_of(config, spaces_from(SPACES)),
+        environment_steps=lambda: 480,
+        iteration_offset=3,
+    )
+
+    saved = writer(1, "")
+
+    assert writer.metadata(saved.id).iteration == 4

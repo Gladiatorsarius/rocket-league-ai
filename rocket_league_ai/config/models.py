@@ -131,6 +131,8 @@ class PPOConfig:
 @dataclass(frozen=True)
 class TrainingConfig:
     target_iterations: int = 1000
+    #: Timesteps one learner iteration collects before it updates the networks.
+    timesteps_per_iteration: int = 50_000
     parallel_envs: int = 8
     device: str = "cpu"
     seed: int | None = None
@@ -142,6 +144,8 @@ class TrainingConfig:
         problems: list[str] = []
         if self.target_iterations < 1:
             problems.append("target_iterations must be at least 1")
+        if self.timesteps_per_iteration < 1:
+            problems.append("timesteps_per_iteration must be at least 1")
         if not 1 <= self.parallel_envs <= 256:
             problems.append("parallel_envs must be between 1 and 256")
         if self.device not in DEVICES:

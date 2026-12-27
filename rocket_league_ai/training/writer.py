@@ -54,12 +54,16 @@ class RunCheckpointWriter:
         experiment: str,
         architecture: Architecture,
         environment_steps: Callable[[], int],
+        iteration_offset: int = 0,
     ) -> None:
         self._controller = controller
         self._folder = Path(checkpoint_folder(controller))
         self._experiment = experiment
         self._architecture = architecture
         self._environment_steps = environment_steps
+        # A resumed run counts its own iterations from zero, so the checkpoint it
+        # was given supplies the number it continues from.
+        self._iteration_offset = iteration_offset
 
     def __call__(self, iteration: int, note: str = "") -> CheckpointRef:
         before = self._folders()
@@ -73,7 +77,7 @@ class RunCheckpointWriter:
         metadata = new_metadata(
             folder.name,
             self._experiment,
-            iteration,
+            iteration + self._iteration_offset,
             self._environment_steps(),
             self._architecture,
             notes=note,

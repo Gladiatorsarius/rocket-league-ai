@@ -261,3 +261,22 @@ def test_an_unknown_optimizer_group_is_reported_before_training_starts() -> None
         for problem in ExperimentConfig(name="typo", training=TrainingConfig(ppo=typo)).issues()
     )
     assert ppo.parameter_problems({"optimizer_named_parameter_group_kwargs": {"actor": {}, "critic": {}}}) == []
+
+
+def test_the_iteration_size_is_his_setting() -> None:
+    from rocket_league_ai.config.models import TrainingConfig
+    from rocket_league_ai.training.learner import build_agent_controller_config
+
+    built = build_agent_controller_config(
+        ExperimentConfig(name="short", training=TrainingConfig(timesteps_per_iteration=2000))
+    )
+
+    assert built.timesteps_per_iteration == 2000
+
+
+def test_an_iteration_that_collects_nothing_is_reported() -> None:
+    from rocket_league_ai.config.models import TrainingConfig
+
+    config = ExperimentConfig(name="x", training=TrainingConfig(timesteps_per_iteration=0))
+
+    assert any("timesteps_per_iteration" in problem for problem in config.issues())

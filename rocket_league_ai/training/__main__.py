@@ -9,7 +9,9 @@ the learner the run is driving.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
 from rocket_league_ai.config.io import ConfigError, load_config
 from rocket_league_ai.environment.factory import EnvironmentError
@@ -38,11 +40,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--save-every",
         type=int,
-        default=0,
-        help="write a checkpoint every this many iterations (default: 0, never)",
+        default=None,
+        help="write a checkpoint every this many iterations (default: the experiment's setting)",
     )
     parser.add_argument("--render", action="store_true", help="let the first environment process render")
     return parser.parse_args(argv)
+
+
+def resumed_iteration(checkpoint: str | None) -> int:
+    """The iteration a resumed run continues from, or 0 when there is no checkpoint."""
+    if not checkpoint:
+        return 0
+    path = Path(checkpoint) / "metadata.json"
+    try:
+        return int(json.loads(path.read_text(encoding="utf-8")).get("iteration", 0))
+    except (OSError, ValueError, TypeError):
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.iterations < 1:
         print("--iterations must be at least 1", file=sys.stderr)
         return 2
-    if args.save_every < 0:
+    if args.save_every is not None and args.save_every < 0:
         print("--save-every cannot be negative", file=sys.stderr)
         return 2
 
@@ -83,19 +96,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"{experiment.name}: {parts.spaces.describe()}", flush=True)
+    save_every = experiment.checkpoints.every_iterations if args.save_every is None else args.save_every
     writer = None
-    if args.save_every:
+    if save_every:
         writer = RunCheckpointWriter(
             parts.controller,
             experiment=experiment.name,
             architecture=architecture_of(experiment, parts.spaces),
             environment_steps=lambda: parts.backend.environment_steps,
+            iteration_offset=resumed_iteration(args.resume),
         )
     trainer = Trainer(
         parts.backend,
         target_iterations=args.iterations,
         save_checkpoint=writer,
-        save_every=args.save_every,
+        save_every=save_every,
     )
     try:
         trainer.start()
