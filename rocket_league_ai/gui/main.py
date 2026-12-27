@@ -352,7 +352,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
         self._poll_timer.stop()
-        for source in (self.data_source, self.observer_service):
+        for source in (
+            self.data_source,
+            self.observer_service,
+            self.evaluation_page.evaluation_service,
+        ):
             close = getattr(source, "close", None)
             if callable(close):
                 close()

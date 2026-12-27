@@ -77,11 +77,14 @@ def test_no_evaluation_record_is_stated_plainly(qapp, experiments_root: Path):
     page.show()
     qapp.processEvents()
 
-    texts = visible_texts(page)
-    assert "No evaluation metric has been recorded" in page.empty_label.text()
-    assert "Per-checkpoint evaluation results: not implemented in this milestone" in texts
-    assert "shows no win rate, goal count or per-checkpoint score" in texts
-    assert "Starting an evaluation: not implemented in this milestone" in texts
+    assert "No evaluation metrics have been recorded" in page.empty_label.text()
+    assert "No evaluation has been recorded for this experiment yet" in page.results_label.text()
+    assert page.results_table.rowCount() == 0, "a win rate appears only after a run measured one"
+    assert page.progress_label.text() == (
+        "This experiment has no published checkpoint yet, so there is nothing to evaluate."
+    )
+    assert not page.start_button.isEnabled()
+    assert not page.cancel_button.isEnabled()
     page.close()
 
 
@@ -129,3 +132,24 @@ def test_the_window_opens_the_real_evaluation_page(qapp, experiments_root: Path)
     assert not window.evaluation_page.grab().isNull()
     window.close()
     qapp.processEvents()
+
+
+def test_closing_the_window_stops_an_evaluation_process(
+    qapp, experiments_root: Path, monkeypatch
+) -> None:
+    """A run left behind would keep a simulation nobody can see or stop."""
+    from rocket_league_ai.gui.main import MainWindow
+
+    closed: list[str] = []
+
+    window = MainWindow(experiments_root=experiments_root)
+    monkeypatch.setattr(
+        window.evaluation_page.evaluation_service,
+        "close",
+        lambda: closed.append("closed"),
+    )
+
+    window.close()
+    qapp.processEvents()
+
+    assert closed == ["closed"]

@@ -1,23 +1,61 @@
-"""The Evaluation page: evaluation metrics a run recorded, and what is not stored yet.
+"""The Evaluation page: play a checkpoint, and read what the runs measured.
 
-Per-checkpoint evaluation results are an ``evaluation_result`` event in protocol
-v2, and no process writes one to disk in this milestone, so this page shows the
-recorded evaluation metric series and says plainly that per-checkpoint results
-are not available instead of presenting a training number as an evaluation.
+Two things live here, kept apart on purpose. One starts an evaluation of a
+published checkpoint in its own process and shows how far it has got; the other
+lists the results that were recorded, next to the settings and the environment
+each one used. A cancel is shown as "cancelling" until the process says it
+stopped, because that is what it is: a request, not a state.
+
+Training metrics are never shown here as an evaluation result.
 """
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QWidget
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
+from rocket_league_ai.evaluation.results import EvaluationResult
+from rocket_league_ai.gui.checkpoint_service import CheckpointService
+from rocket_league_ai.gui.evaluation_service import (
+    EvaluationProgress,
+    EvaluationService,
+    EvaluationServiceError,
+)
 from rocket_league_ai.gui.metrics_service import MetricsService, MetricsView
-from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold, not_implemented_panel
+from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold
 from rocket_league_ai.gui.services import ExperimentRepository
 from rocket_league_ai.gui.widgets.common import card
 from rocket_league_ai.training.metrics import EVALUATION
 
-_COLUMNS = ("Metric", "Points", "First", "Last", "Minimum", "Maximum", "Mean")
+_METRIC_COLUMNS = ("Metric", "Points", "First", "Last", "Minimum", "Maximum", "Mean")
+_RESULT_COLUMNS = (
+    "Checkpoint",
+    "Episodes",
+    "Win rate",
+    "Goals for",
+    "Goals against",
+    "Draws",
+    "Average return",
+    "Average length",
+    "Seed",
+    "Recorded (UTC)",
+)
+#: How often the page asks the evaluation process what it has said.
+POLL_INTERVAL_MS = 300
 
 
 class EvaluationPage(PageScaffold):
@@ -25,24 +63,32 @@ class EvaluationPage(PageScaffold):
         self,
         repository: ExperimentRepository | None = None,
         service: MetricsService | None = None,
+        evaluation_service: EvaluationService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(
             "Evaluation",
-            "Evaluation metrics a run recorded. Training metrics are not shown here and are never "
-            "presented as an evaluation result.",
+            "Play a published checkpoint without training it, and read what each run measured.",
             parent,
         )
-        self.repository = repository if repository is not None else ExperimentRepository("experiments")
+        self.repository = (
+            repository if repository is not None else ExperimentRepository("experiments")
+        )
         self.service = service if service is not None else MetricsService(self.repository.root)
+        self.evaluation_service = (
+            evaluation_service if evaluation_service is not None else EvaluationService()
+        )
+        self.checkpoint_service = CheckpointService(self.repository.root)
         self.view = MetricsView()
+        self.progress = EvaluationProgress()
+        self.results: tuple[EvaluationResult, ...] = ()
 
         self.selector_card, selector_layout = card(
             "Experiment",
-            "Evaluation metrics are read from the experiment's metrics directory.",
+            "An evaluation plays the selected checkpoint of this experiment in its own process.",
         )
         self.selector = ExperimentSelector(self.repository)
-        self.selector.selection_changed.connect(lambda name: self.refresh())
+        self.selector.selection_changed.connect(lambda name: self._on_experiment_changed(name))
         selector_layout.addWidget(self.selector)
         self.path_label = QLabel("")
         self.path_label.setObjectName("detailCaption")
@@ -50,33 +96,233 @@ class EvaluationPage(PageScaffold):
         selector_layout.addWidget(self.path_label)
 
         self.body.addWidget(self.selector_card)
+        self.body.addWidget(self._build_run_card())
+        self.body.addWidget(self._build_results_card())
         self.body.addWidget(self._build_metrics_card())
-        self.body.addWidget(
-            not_implemented_panel(
-                "Per-checkpoint evaluation results",
-                "An evaluation of one checkpoint is an evaluation_result event in protocol v2, and no "
-                "process runs an evaluation or stores its result in this milestone. This page therefore "
-                "shows no win rate, goal count or per-checkpoint score.",
-            )
-        )
-        self.body.addWidget(
-            not_implemented_panel(
-                "Starting an evaluation",
-                "Evaluations are started by the supervisor, which is not part of this milestone.",
-            )
-        )
-        self.body.addStretch(1)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(POLL_INTERVAL_MS)
+        self._timer.timeout.connect(self._poll)
 
         self.refresh_requested.connect(self.refresh)
         self.refresh()
+
+    # -- the run ----------------------------------------------------------
+
+    def _build_run_card(self) -> QWidget:
+        frame, layout = card(
+            "Run an evaluation",
+            "The checkpoint plays in a separate process, so the window stays responsive and a "
+            "cancel reaches the run itself. Nothing is trained and the checkpoint is not changed.",
+        )
+        row = QWidget()
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+
+        choices = QHBoxLayout()
+        choices.setSpacing(8)
+        self.checkpoint_combo = QComboBox()
+        self.checkpoint_combo.setMinimumWidth(220)
+        self.checkpoint_combo.setToolTip("The published checkpoint to play")
+        choices.addWidget(QLabel("Checkpoint"))
+        choices.addWidget(self.checkpoint_combo, 1)
+
+        self.episodes_spin = QSpinBox()
+        self.episodes_spin.setRange(1, 10000)
+        self.episodes_spin.setValue(10)
+        self.episodes_spin.setToolTip("How many episodes the checkpoint plays")
+        choices.addWidget(QLabel("Episodes"))
+        choices.addWidget(self.episodes_spin)
+
+        self.seed_checkbox = QCheckBox("Fixed seed")
+        self.seed_checkbox.setToolTip(
+            "Repeat the same kickoff spawns every run, so two checkpoints are compared on the "
+            "same conditions"
+        )
+        self.seed_spin = QSpinBox()
+        self.seed_spin.setRange(0, 2**31 - 1)
+        self.seed_spin.setValue(0)
+        self.seed_spin.setEnabled(False)
+        self.seed_checkbox.toggled.connect(self.seed_spin.setEnabled)
+        choices.addWidget(self.seed_checkbox)
+        choices.addWidget(self.seed_spin)
+        row_layout.addLayout(choices)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.start_button = QPushButton("Start evaluation")
+        self.start_button.setObjectName("actionStartEvaluation")
+        self.start_button.clicked.connect(self._on_start)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setObjectName("actionCancelEvaluation")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self._on_cancel)
+        actions.addWidget(self.start_button)
+        actions.addWidget(self.cancel_button)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        actions.addWidget(self.progress_bar, 1)
+        row_layout.addLayout(actions)
+
+        self.progress_label = QLabel("No evaluation has been started.")
+        self.progress_label.setObjectName("detailCaption")
+        self.progress_label.setWordWrap(True)
+        row_layout.addWidget(self.progress_label)
+
+        layout.addWidget(row)
+        return frame
+
+    def _on_start(self) -> None:
+        self.clear_error()
+        entry = self.selector.current_entry
+        if entry is None:
+            self.show_error("Select an experiment before evaluating a checkpoint.")
+            return
+        checkpoint = self.checkpoint_combo.currentText().strip()
+        if not checkpoint:
+            self.show_error("This experiment has no published checkpoint to evaluate yet.")
+            return
+        try:
+            self.progress = self.evaluation_service.start(
+                entry.root / "config.json",
+                checkpoint,
+                experiment_root=entry.root,
+                episodes=self.episodes_spin.value(),
+                seed=self.seed_spin.value() if self.seed_checkbox.isChecked() else None,
+            )
+        except EvaluationServiceError as exc:
+            self.show_error(str(exc))
+            return
+        self._show_progress(self.progress)
+        self._timer.start()
+
+    def _on_cancel(self) -> None:
+        try:
+            self.progress = self.evaluation_service.cancel()
+        except EvaluationServiceError as exc:
+            self.show_error(str(exc))
+            return
+        self._show_progress(self.progress)
+
+    def _poll(self) -> None:
+        self.progress = self.evaluation_service.poll()
+        self._show_progress(self.progress)
+        if not self.progress.active:
+            self._timer.stop()
+            if self.progress.state == "finished":
+                self.refresh_results()
+            elif self.progress.state == "failed":
+                self.show_error(self.progress.message)
+
+    def _show_progress(self, progress: EvaluationProgress) -> None:
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(round(progress.fraction * 100))
+        if progress.total:
+            self.progress_bar.setFormat(f"{progress.completed} of {progress.total} episodes")
+        else:
+            self.progress_bar.setFormat("%p%")
+        self.start_button.setEnabled(not progress.active)
+        self.cancel_button.setEnabled(progress.state == "running")
+        self.checkpoint_combo.setEnabled(not progress.active)
+        self.episodes_spin.setEnabled(not progress.active)
+        self.seed_checkbox.setEnabled(not progress.active)
+        self.seed_spin.setEnabled(not progress.active and self.seed_checkbox.isChecked())
+        self.progress_label.setText(self._progress_text(progress))
+        if progress.state == "idle":
+            # Nothing has been run, so the badge says what the page itself holds.
+            self._set_page_status()
+            return
+        tone = {
+            "running": "good",
+            "cancelling": "warning",
+            "finished": "good",
+            "cancelled": "warning",
+            "failed": "danger",
+        }.get(progress.state, "neutral")
+        self.set_status(progress.state.capitalize(), tone)
+
+    @staticmethod
+    def _progress_text(progress: EvaluationProgress) -> str:
+        if progress.state == "idle":
+            return "No evaluation has been started."
+        if progress.state == "cancelling":
+            return progress.message or "cancelling"
+        if progress.state == "running":
+            text = f"{progress.message} - {progress.completed} of {progress.total} episodes"
+            if progress.average_return is not None:
+                text += f", average return so far {progress.average_return:.3f}"
+            if progress.win_rate is not None:
+                text += f", win rate so far {progress.win_rate:.2f}"
+            return text
+        return progress.message or progress.state
+
+    # -- the results ------------------------------------------------------
+
+    def _build_results_card(self) -> QWidget:
+        frame, layout = card(
+            "Recorded results",
+            "Every evaluation stored for this experiment, newest first, with the settings and the "
+            "environment it was run with.",
+        )
+        self.results_table = QTableWidget(0, len(_RESULT_COLUMNS))
+        self.results_table.setHorizontalHeaderLabels(list(_RESULT_COLUMNS))
+        vertical_header = self.results_table.verticalHeader()
+        if vertical_header is not None:
+            vertical_header.setVisible(False)
+            vertical_header.setDefaultSectionSize(30)
+        self.results_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.results_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.results_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.results_table.setAlternatingRowColors(True)
+        self.results_table.setMinimumHeight(90)
+        self.results_table.setMaximumHeight(260)
+        header = self.results_table.horizontalHeader()
+        if header is not None:
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            for column in range(1, len(_RESULT_COLUMNS)):
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.results_table)
+
+        self.results_label = QLabel("")
+        self.results_label.setObjectName("detailCaption")
+        self.results_label.setWordWrap(True)
+        layout.addWidget(self.results_label)
+        return frame
+
+    def refresh_results(self) -> None:
+        entry = self.selector.current_entry
+        self.results = () if entry is None else self.evaluation_service.results(entry.root)
+        self.results_table.setRowCount(len(self.results))
+        for row, result in enumerate(self.results):
+            for column, value in enumerate(_result_values(result)):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                self.results_table.setItem(row, column, item)
+        if entry is None:
+            self.results_label.setText("No experiment selected.")
+        elif not self.results:
+            self.results_label.setText(
+                "No evaluation has been recorded for this experiment yet. A win rate appears here "
+                "only after a run measured one."
+            )
+        else:
+            self.results_label.setText(
+                f"{len(self.results)} recorded evaluation{'s' if len(self.results) != 1 else ''}. "
+                "Small numbers of episodes are not evidence of model quality."
+            )
+
+    # -- the recorded metric series --------------------------------------
 
     def _build_metrics_card(self) -> QWidget:
         frame, layout = card(
             "Recorded evaluation metrics",
             "Every metric in the evaluation log, with its summary computed from the recorded points only.",
         )
-        self.table = QTableWidget(0, len(_COLUMNS))
-        self.table.setHorizontalHeaderLabels(list(_COLUMNS))
+        self.table = QTableWidget(0, len(_METRIC_COLUMNS))
+        self.table.setHorizontalHeaderLabels(list(_METRIC_COLUMNS))
         vertical_header = self.table.verticalHeader()
         if vertical_header is not None:
             vertical_header.setVisible(False)
@@ -85,10 +331,12 @@ class EvaluationPage(PageScaffold):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True)
+        self.table.setMinimumHeight(90)
+        self.table.setMaximumHeight(260)
         header = self.table.horizontalHeader()
         if header is not None:
             header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-            for column in range(1, len(_COLUMNS)):
+            for column in range(1, len(_METRIC_COLUMNS)):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.table)
 
@@ -99,27 +347,72 @@ class EvaluationPage(PageScaffold):
         layout.addWidget(self.empty_label)
         return frame
 
+    # -- page refresh -----------------------------------------------------
+
+    def _on_experiment_changed(self, name: str) -> None:
+        self._fill_checkpoints()
+        self.refresh_results()
+        self.refresh()
+
+    def _fill_checkpoints(self) -> None:
+        previous = self.checkpoint_combo.currentText()
+        self.checkpoint_combo.clear()
+        entry = self.selector.current_entry
+        if entry is None:
+            return
+        view = self.checkpoint_service.load(entry.name)
+        usable = [row.id for row in view.rows if row.valid]
+        self.checkpoint_combo.addItems(usable)
+        if previous in usable:
+            self.checkpoint_combo.setCurrentText(previous)
+        elif view.latest_id in usable:
+            self.checkpoint_combo.setCurrentText(str(view.latest_id))
+        self.start_button.setEnabled(bool(usable) and not self.progress.active)
+        if not usable:
+            self.progress_label.setText(
+                "This experiment has no published checkpoint yet, so there is nothing to evaluate."
+            )
+
     def refresh(self) -> None:
         self.clear_error()
         self.selector.refresh()
+        self._fill_checkpoints()
         entry = self.selector.current_entry
         if entry is None:
             self.view = MetricsView()
             self.path_label.setText("No experiment selected.")
-            self.set_status("No experiment", "warning")
+            self.results = ()
+            self.results_table.setRowCount(0)
+            self.results_label.setText("No experiment selected.")
             self._fill_table()
+            self._set_page_status()
             return
         self.view = self.service.load(entry.name)
-        self.path_label.setText(str(entry.root / "metrics" / "evaluation_metrics.csv"))
+        self.path_label.setText(str(entry.root / "evaluations"))
+        self.refresh_results()
+        if self.view.evaluation_error is not None:
+            self.show_error(self.view.evaluation_error)
+        self._fill_table()
+        self._set_page_status()
+
+    def _set_page_status(self) -> None:
+        """What the badge says when no evaluation is running."""
+        if self.selector.current_entry is None:
+            self.set_status("No experiment", "warning")
+            return
         if self.view.evaluation_error is not None:
             self.set_status("Metric log error", "danger")
-            self.show_error(self.view.evaluation_error)
-        elif not self.view.evaluation.names():
+            return
+        if self.results:
+            self.set_status(
+                f"{len(self.results)} recorded result{'s' if len(self.results) != 1 else ''}", "good"
+            )
+            return
+        count = len(self.view.evaluation.names())
+        if not count:
             self.set_status("No evaluation metrics", "warning")
-        else:
-            count = len(self.view.evaluation.names())
-            self.set_status(f"{count} evaluation metric{'s' if count != 1 else ''}", "good")
-        self._fill_table()
+            return
+        self.set_status(f"{count} evaluation metric{'s' if count != 1 else ''}", "good")
 
     def _fill_table(self) -> None:
         log = self.view.log(EVALUATION)
@@ -129,32 +422,52 @@ class EvaluationPage(PageScaffold):
             summary = log.summary(name)
             values = (
                 name,
-                f"{summary.count:,}",
-                _value(summary.first),
-                _value(summary.last),
-                _value(summary.minimum),
-                _value(summary.maximum),
-                _value(summary.mean),
+                str(summary.count),
+                _format_metric(summary.first),
+                _format_metric(summary.last),
+                _format_metric(summary.minimum),
+                _format_metric(summary.maximum),
+                _format_metric(summary.mean),
             )
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if column > 0:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self.table.setItem(row, column, item)
-        self.table.setFixedHeight(min(38 + max(1, len(names)) * 30 + 4, 280))
-
         self.empty_label.setVisible(not names)
         if not names:
             self.empty_label.setText(
-                "No evaluation metric has been recorded for this experiment. Nothing is estimated to fill "
-                "the gap; an evaluation needs the supervisor, which is not part of this milestone."
+                "No evaluation metrics have been recorded for this experiment. A metric appears "
+                "here once something measured it; nothing is filled in to look complete."
             )
 
 
-def _value(value: float | None) -> str:
-    """A number a reader can act on: fixed decimals for ordinary values, exponent for tiny ones."""
-    if value is None:
-        return "Unavailable"
-    if value != 0 and abs(value) < 0.001:
-        return f"{value:.3e}"
-    return f"{value:,.4f}"
+def _result_values(result: EvaluationResult) -> tuple[str, ...]:
+    summary = result.summary
+    return (
+        result.checkpoint,
+        str(summary.episodes),
+        _format_rate(summary.win_rate),
+        _format_count(summary.goals_for),
+        _format_count(summary.goals_against),
+        _format_count(summary.draw_count),
+        _format_number(summary.average_return),
+        _format_number(summary.average_length),
+        "none" if result.settings.seed is None else str(result.settings.seed),
+        result.created_at,
+    )
+
+
+def _format_metric(value: float | None) -> str:
+    return "not measured" if value is None else f"{value:.4f}"
+
+
+def _format_number(value: float | None) -> str:
+    return "not measured" if value is None else f"{value:.3f}"
+
+
+def _format_rate(value: float | None) -> str:
+    return "not measured" if value is None else f"{value:.2f}"
+
+
+def _format_count(value: int | None) -> str:
+    return "not measured" if value is None else str(value)
