@@ -8,7 +8,6 @@ import threading
 import time
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import replace
 from datetime import datetime
 
 from rocket_league_ai.communication.protocol import (
@@ -19,12 +18,12 @@ from rocket_league_ai.communication.protocol import (
     decode_stats,
     encode_command,
 )
-from rocket_league_ai.dashboard.fake_data import build_fake_snapshot
 from rocket_league_ai.dashboard.models import (
     DashboardEvent,
     DashboardSnapshot,
     ProcessInfo,
     ProcessState,
+    ResourceUsage,
     RewardPoint,
     Severity,
     SourceNotReady,
@@ -37,8 +36,8 @@ _STATUS_MAP = {
     WorkerStatus.COMPLETED: TrainingStatus.COMPLETED,
 }
 
-#: Panels the worker protocol does not fill yet, so they keep demo values.
-_DEMO_SECTIONS = ("checkpoints", "evaluations", "networks", "rewards", "resources")
+#: Panels the worker protocol does not report yet. They are marked, not filled in.
+_UNIMPLEMENTED_SECTIONS = ("checkpoints", "evaluations", "networks", "rewards", "resources")
 
 
 class WorkerProcessSource:
@@ -61,8 +60,9 @@ class WorkerProcessSource:
         worker_arguments: Sequence[str] | None = None,
         worker_command: Sequence[str] | None = None,
         ready_timeout: float | None = None,
+        experiment_name: str = "",
+        target_iterations: int = 0,
     ) -> None:
-        self._template = build_fake_snapshot()
         self._lock = threading.Lock()
         self._closed = False
         self._error: str | None = None
@@ -71,6 +71,8 @@ class WorkerProcessSource:
         if ready_timeout is not None:
             self.ready_timeout = ready_timeout
         self._chart_history: deque[RewardPoint] = deque(maxlen=self.max_chart_points)
+        self._experiment_name = experiment_name
+        self._target_iterations = target_iterations
         self._events: deque[DashboardEvent] = deque(maxlen=8)
         self._stderr: deque[str] = deque(maxlen=20)
         self._outbox: queue.Queue[str | None] = queue.Queue(maxsize=64)
@@ -108,6 +110,8 @@ class WorkerProcessSource:
         iterations: int,
         save_every: int | None = None,
         ready_timeout: float | None = None,
+        experiment_name: str = "",
+        target_iterations: int = 0,
     ) -> WorkerProcessSource:
         """A source over a real training run, started as its own worker process."""
         from rocket_league_ai.training.command import worker_command
@@ -121,6 +125,8 @@ class WorkerProcessSource:
                 save_every=save_every,
             ),
             ready_timeout=ready_timeout,
+            experiment_name=experiment_name,
+            target_iterations=target_iterations,
         )
 
     @property
@@ -276,13 +282,10 @@ class WorkerProcessSource:
         else:
             process_state = ProcessState.ERROR
 
-        base = self._template
-        recent_events = tuple(sorted((*events, *base.recent_events), key=lambda event: event.timestamp, reverse=True))
-        return replace(
-            base,
+        return DashboardSnapshot(
+            experiment_name=self._experiment_name,
             experiment_description=(
-                "Simulated training worker process output. Rewards, networks, checkpoints, "
-                "evaluations, and resource values are demo data."
+                "Numbers reported by the training worker process. Panels it does not report yet are marked."
             ),
             training_status=_STATUS_MAP[stats.status],
             ppo_iteration=stats.ppo_iteration,
@@ -305,9 +308,19 @@ class WorkerProcessSource:
                 state=ProcessState.UNAVAILABLE,
                 detail="Observer process is not implemented in this milestone",
             ),
-            recent_events=recent_events,
-            is_demo=True,
-            demo_sections=_DEMO_SECTIONS,
+            recent_events=tuple(sorted(events, key=lambda event: event.timestamp, reverse=True)),
+            is_demo=False,
+            unimplemented_sections=_UNIMPLEMENTED_SECTIONS,
+            target_iterations=self._target_iterations,
+            latest_checkpoint=None,
+            best_checkpoint=None,
+            latest_evaluation=None,
+            best_evaluation=None,
+            resources=ResourceUsage(),
+            reward_configuration="",
+            rewards=(),
+            networks=(),
+            latest_log_path="",
         )
 
     def close(self) -> None:
