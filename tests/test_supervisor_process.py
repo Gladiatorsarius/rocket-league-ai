@@ -123,3 +123,28 @@ def test_the_last_words_of_a_worker_that_exited_are_kept() -> None:
     events = worker.read()
 
     assert [event.payload["status"] for event in events] == ["completed"]
+
+
+def test_a_real_training_run_is_started_with_the_worker_dialect(monkeypatch) -> None:
+    from rocket_league_ai.supervisor.supervisor import Supervisor
+
+    started: dict[str, object] = {}
+
+    def fake_transport(command, cwd=None):
+        started["command"] = list(command)
+        return FakeTransport()
+
+    monkeypatch.setattr("rocket_league_ai.supervisor.supervisor.ProcessTransport", fake_transport)
+    supervisor = Supervisor()
+
+    worker = supervisor.start_training(
+        "trainer",
+        "experiments/demo/config.json",
+        runs_folder="runs",
+        processes=2,
+        iterations=10,
+    )
+
+    command = started["command"]
+    assert command[1:4] == ["-m", "rocket_league_ai.training.worker", "--real"]
+    assert worker.dialect == "worker"
