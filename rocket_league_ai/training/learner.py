@@ -205,3 +205,50 @@ def build_optimizers_factory(config: ExperimentConfig) -> Callable[..., list[Any
         return built
 
     return factory
+
+
+def build_metrics_logger() -> Any:
+    """The metrics logger the controller writes its numbers into.
+
+    `DictMetricsLogger` is the base class and is abstract; `PPOMetricsLogger` is
+    the concrete one that collects what the PPO controller produces, and
+    `get_metrics()` is what the pages read.
+    """
+    from rlgym_learn_algos.ppo.ppo_metrics_logger import PPOMetricsLogger
+
+    return PPOMetricsLogger()
+
+
+def build_experience_buffer() -> Any:
+    """The buffer the learner collects trajectories into, over GAE."""
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
+    from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessor
+
+    return ExperienceBuffer(GAETrajectoryProcessor())
+
+
+def trajectory_processor_config(config: ExperimentConfig) -> Any:
+    """The trajectory processor's config, built from his values.
+
+    The library wants its own model here, not a dict: passing the dict raises, so
+    the values from `ppo.py` are validated into the model the library declares.
+    """
+    from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessorConfigModel
+
+    return GAETrajectoryProcessorConfigModel(**ppo.trajectory_processor_overrides(config.training.trajectory))
+
+
+def build_agent_controller_config(config: ExperimentConfig) -> Any:
+    """The controller's config, with his PPO values and trajectory values in it."""
+    from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
+    from rlgym_learn_algos.ppo.ppo_learner import PPOLearnerConfigModel
+
+    return PPOAgentControllerConfigModel(
+        run_name=config.name,
+        random_seed=config.training.seed if config.training.seed is not None else 123,
+        learner_config=PPOLearnerConfigModel(**ppo.learner_parameters(config.training.ppo.overrides)),
+        # A dict here is what the library's own config loader accepts; it
+        # validates the nested trajectory processor model when the controller
+        # loads this config.
+        experience_buffer_config={"trajectory_processor_config": trajectory_processor_config(config)},  # type: ignore[arg-type]
+    )
