@@ -1,0 +1,219 @@
+"""Typed configuration for an experiment.
+
+Everything the GUI can change lives here as a frozen dataclass, so a
+configuration a run started with cannot be mutated underneath it. The values are
+ordinary data: no Python code is ever stored in a config file.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+DEVICES = ("cpu", "cuda")
+
+
+@dataclass(frozen=True)
+class EnvironmentConfig:
+    """How the RLGym environment is assembled."""
+
+    obs_builder: str = "default_obs"
+    action_parser: str = "lookup_table"
+    tick_skip: int = 8
+    team_size: int = 1
+    spawn_opponents: bool = False
+    game_speed: float = 100.0
+    gravity: float = 650.0
+    max_episode_seconds: float = 60.0
+    no_touch_timeout_seconds: float = 10.0
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if not 1 <= self.tick_skip <= 120:
+            problems.append("tick_skip must be between 1 and 120")
+        if not 1 <= self.team_size <= 3:
+            problems.append("team_size must be between 1 and 3")
+        if not 1.0 <= self.game_speed <= 1000.0:
+            problems.append("game_speed must be between 1 and 1000")
+        if not 0.0 < self.gravity <= 2000.0:
+            problems.append("gravity must be between 0 and 2000")
+        if not 1.0 <= self.max_episode_seconds <= 3600.0:
+            problems.append("max_episode_seconds must be between 1 and 3600")
+        if not 0.0 < self.no_touch_timeout_seconds <= 600.0:
+            problems.append("no_touch_timeout_seconds must be between 0 and 600")
+        return problems
+
+
+@dataclass(frozen=True)
+class RewardComponentConfig:
+    """One configured reward component: which one, how heavy, with what params."""
+
+    name: str
+    weight: float = 1.0
+    enabled: bool = True
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if not self.name.strip():
+            problems.append("reward component name must not be empty")
+        if not math.isfinite(self.weight):
+            problems.append(f"reward {self.name!r}: weight must be finite")
+        return problems
+
+
+@dataclass(frozen=True)
+class RewardConfig:
+    components: tuple[RewardComponentConfig, ...] = ()
+    search_paths: tuple[str, ...] = ()
+
+    def enabled_components(self) -> tuple[RewardComponentConfig, ...]:
+        return tuple(component for component in self.components if component.enabled)
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        seen: set[str] = set()
+        for component in self.components:
+            problems.extend(component.issues())
+            if component.name in seen:
+                problems.append(f"reward component {component.name!r} is configured twice")
+            seen.add(component.name)
+        return problems
+
+
+@dataclass(frozen=True)
+class NetworkConfig:
+    """Which discovered actor and critic implementation to use, by registry key."""
+
+    actor: str | None = None
+    critic: str | None = None
+    search_paths: tuple[str, ...] = ()
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        for role, key in (("actor", self.actor), ("critic", self.critic)):
+            if key is not None and not key.strip():
+                problems.append(f"{role} selection must be empty or a registry key")
+        return problems
+
+
+@dataclass(frozen=True)
+class PPOConfig:
+    """Overrides for the learner's PPO parameters.
+
+    The values belong to whoever writes the training code; this object only
+    carries them. Keys are validated against the installed learner's own config
+    model, so a typo cannot silently do nothing.
+    """
+
+    overrides: dict[str, Any] = field(default_factory=dict)
+
+    def issues(self, known_keys: frozenset[str] | None = None) -> list[str]:
+        problems: list[str] = []
+        if known_keys is None:
+            return problems
+        for key in self.overrides:
+            if key not in known_keys:
+                problems.append(f"unknown PPO parameter {key!r}")
+        return problems
+
+
+@dataclass(frozen=True)
+class TrainingConfig:
+    target_iterations: int = 1000
+    parallel_envs: int = 8
+    device: str = "cpu"
+    seed: int | None = None
+    ppo: PPOConfig = field(default_factory=PPOConfig)
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if self.target_iterations < 1:
+            problems.append("target_iterations must be at least 1")
+        if not 1 <= self.parallel_envs <= 256:
+            problems.append("parallel_envs must be between 1 and 256")
+        if self.device not in DEVICES:
+            problems.append(f"device must be one of {', '.join(DEVICES)}")
+        if self.seed is not None and not 0 <= self.seed < 2**32:
+            problems.append("seed must be between 0 and 2**32-1")
+        problems.extend(self.ppo.issues())
+        return problems
+
+
+@dataclass(frozen=True)
+class CheckpointConfig:
+    every_iterations: int = 50
+    keep_latest: int = 10
+    directory: str = "checkpoints"
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if self.every_iterations < 1:
+            problems.append("checkpoint interval must be at least 1 iteration")
+        if self.keep_latest < 0:
+            problems.append("keep_latest must not be negative")
+        if not self.directory.strip():
+            problems.append("checkpoint directory must not be empty")
+        return problems
+
+
+@dataclass(frozen=True)
+class EvaluationConfig:
+    episodes: int = 10
+    opponent: str = "none"
+    seed: int | None = None
+    speed: float = 1.0
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if not 1 <= self.episodes <= 10000:
+            problems.append("evaluation episodes must be between 1 and 10000")
+        if not 0.1 <= self.speed <= 10.0:
+            problems.append("evaluation speed must be between 0.1 and 10")
+        if self.seed is not None and not 0 <= self.seed < 2**32:
+            problems.append("evaluation seed must be between 0 and 2**32-1")
+        return problems
+
+
+@dataclass(frozen=True)
+class ObserverConfig:
+    playback_speed: float = 1.0
+    checkpoint: str | None = None
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if not 0.1 <= self.playback_speed <= 10.0:
+            problems.append("observer playback speed must be between 0.1 and 10")
+        return problems
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    """One experiment: everything a run needs, in one immutable object."""
+
+    name: str
+    description: str = ""
+    environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
+    training: TrainingConfig = field(default_factory=TrainingConfig)
+    rewards: RewardConfig = field(default_factory=RewardConfig)
+    networks: NetworkConfig = field(default_factory=NetworkConfig)
+    checkpoints: CheckpointConfig = field(default_factory=CheckpointConfig)
+    evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
+    observer: ObserverConfig = field(default_factory=ObserverConfig)
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if not self.name.strip():
+            problems.append("experiment name must not be empty")
+        problems.extend(self.environment.issues())
+        problems.extend(self.training.issues())
+        problems.extend(self.rewards.issues())
+        problems.extend(self.networks.issues())
+        problems.extend(self.checkpoints.issues())
+        problems.extend(self.evaluation.issues())
+        problems.extend(self.observer.issues())
+        return problems
+
+    def with_name(self, name: str) -> ExperimentConfig:
+        return replace(self, name=name)
