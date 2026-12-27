@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 
 import pytest
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QLabel
-
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource, build_fake_snapshot
 from rocket_league_ai.dashboard.models import (
+    DashboardEvent,
     DashboardSnapshot,
     ProcessInfo,
     ProcessState,
@@ -164,7 +166,7 @@ def test_dashboard_renders_complete_fake_data(qapp, make_window):
         "41 / 25 (+16)",
         "1.720",
         "2026-12-27 00:09",
-        "baseline-demo-iter-01000 (iteration 1,000)",
+        "Checkpoint baseline-demo-iter-01000",
         "71.9% win rate over 32 games",
         "baseline-demo-iter-01250",
         "1,250 PPO iterations · 8,320,000 environment steps",
@@ -436,6 +438,9 @@ def test_initial_source_failure_disables_controls_and_recovers(qapp, make_window
         "stop": dashboard.action_stop.isEnabled(),
     } == {"start": False, "pause": False, "resume": False, "stop": False}
     assert "No experiment loaded" in "\n".join(visible_label_texts(dashboard))
+    assert dashboard.error_banner.isVisible()
+    assert "stale" in dashboard.error_banner.text()
+    assert "initial dashboard load failed" in dashboard.error_banner.text()
 
     source.fail = False
     dashboard.refresh_button.click()
@@ -443,6 +448,7 @@ def test_initial_source_failure_disables_controls_and_recovers(qapp, make_window
 
     assert window.last_refresh_error is None
     assert window.statusBar().currentMessage() == "Dashboard updated · demo data (fake values)"
+    assert not dashboard.error_banner.isVisible()
     assert "baseline-demo" in "\n".join(visible_label_texts(dashboard))
     assert {
         "start": dashboard.action_start.isEnabled(),
@@ -517,3 +523,72 @@ def test_reward_share_handles_mixed_zero_and_penalty_only_components(qapp, make_
         ["Own Goal Penalty", "Defensive", "1", "Yes", "-1.000", "n/a"],
     ]
     assert not dashboard.dominant_reward_warning.isVisible()
+
+
+def test_controls_only_offer_commands_the_source_supports(qapp, make_window):
+    class WorkerLikeSource:
+        live_updates = True
+        supported_commands = frozenset({"start", "stop"})
+
+        def __init__(self, snapshot: DashboardSnapshot) -> None:
+            self._snapshot = snapshot
+
+        def snapshot(self) -> DashboardSnapshot:
+            return self._snapshot
+
+    window = make_window(WorkerLikeSource(build_fake_snapshot()))
+    dashboard = window.dashboard
+
+    # The snapshot says RUNNING, so pause/stop would normally be offered.
+    assert not dashboard.action_start.isEnabled()
+    assert not dashboard.action_pause.isEnabled()
+    assert not dashboard.action_resume.isEnabled()
+    assert dashboard.action_stop.isEnabled()
+    assert "not supported" in dashboard.action_pause.toolTip()
+
+    # A disabled button cannot be clicked, so the guard is exercised through the signal.
+    dashboard.command_requested.emit("pause")
+    assert "only supports Start and Stop" in window.statusBar().currentMessage()
+    dashboard.command_requested.emit("stop")
+    assert "not connected to a training process" in window.statusBar().currentMessage()
+
+
+def test_demo_chips_mark_only_the_panels_the_source_declares(qapp, make_window):
+    snapshot = replace(build_fake_snapshot(), demo_sections=("checkpoints", "events"))
+    window = make_window(FakeDashboardSource(snapshot))
+    chips = window.dashboard.demo_chips
+
+    assert chips["checkpoints"].isVisible()
+    assert chips["events"].isVisible()
+    assert not chips["networks"].isVisible()
+    assert not chips["rewards"].isVisible()
+    assert not chips["evaluations"].isVisible()
+    assert not chips["resources"].isVisible()
+
+
+def test_demo_events_are_marked_and_rendered_as_plain_text(qapp, make_window):
+    snapshot = replace(
+        build_fake_snapshot(),
+        recent_events=(
+            DashboardEvent(
+                datetime(2026, 12, 27, 12, 0, 0), Severity.INFO, "Worker", "live worker event"
+            ),
+            DashboardEvent(
+                datetime(2026, 12, 27, 11, 0, 0),
+                Severity.WARNING,
+                "Rewards",
+                "<b>template</b> event",
+                is_demo=True,
+            ),
+        ),
+    )
+    window = make_window(FakeDashboardSource(snapshot))
+    dashboard = window.dashboard
+
+    rows = dashboard.findChildren(QFrame, "eventRow")
+    assert len(rows) == 2
+    chips = [chip for row in rows for chip in row.findChildren(QLabel, "demoChip")]
+    assert len(chips) == 1
+    messages = dashboard.findChildren(QLabel, "eventMessage")
+    assert all(message.textFormat() == Qt.TextFormat.PlainText for message in messages)
+    assert {message.text() for message in messages} == {"live worker event", "<b>template</b> event"}
