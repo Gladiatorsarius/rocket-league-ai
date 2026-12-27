@@ -308,9 +308,11 @@ def test_dashboard_controls_refresh_and_navigation(qapp, make_window):
 
     dashboard.open_viewer_button.click()
     assert window.current_page_name == "Simulation Viewer / RLViser"
-    assert "Not implemented in this milestone" in "\n".join(
-        visible_label_texts(window.placeholder_pages["Simulation Viewer / RLViser"])
-    )
+    # The viewer page is implemented now, so it is a real page rather than a
+    # placeholder; it still has to be honest about having no experiment open.
+    assert "Simulation Viewer / RLViser" not in window.placeholder_pages
+    assert window.viewer.experiment_label.text() == "No experiment open"
+    assert window.viewer.availability_badge.text() == "No experiment"
 
     window.nav_buttons["Rewards"].click()
     assert window.current_page_name == "Rewards"
