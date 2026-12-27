@@ -18,6 +18,7 @@ from rocket_league_ai.training.controller import ControllerError
 from rocket_league_ai.training.learner import LearnerError
 from rocket_league_ai.training.session import RunError, open_run
 from rocket_league_ai.training.trainer import Trainer, TrainerState
+from rocket_league_ai.training.writer import RunCheckpointWriter, architecture_of
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -34,6 +35,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--processes", type=int, default=1, help="environment processes to start (default: 1)")
     parser.add_argument("--iterations", type=int, default=1, help="iterations to train (default: 1)")
     parser.add_argument("--resume", default=None, help="a checkpoint folder to resume from")
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=0,
+        help="write a checkpoint every this many iterations (default: 0, never)",
+    )
     parser.add_argument("--render", action="store_true", help="let the first environment process render")
     return parser.parse_args(argv)
 
@@ -45,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.iterations < 1:
         print("--iterations must be at least 1", file=sys.stderr)
+        return 2
+    if args.save_every < 0:
+        print("--save-every cannot be negative", file=sys.stderr)
         return 2
 
     try:
@@ -73,7 +83,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"{experiment.name}: {parts.spaces.describe()}", flush=True)
-    trainer = Trainer(parts.backend, target_iterations=args.iterations)
+    writer = None
+    if args.save_every:
+        writer = RunCheckpointWriter(
+            parts.controller,
+            experiment=experiment.name,
+            architecture=architecture_of(experiment, parts.spaces),
+            environment_steps=lambda: parts.backend.environment_steps,
+        )
+    trainer = Trainer(
+        parts.backend,
+        target_iterations=args.iterations,
+        save_checkpoint=writer,
+        save_every=args.save_every,
+    )
     try:
         trainer.start()
         trainer.run()
