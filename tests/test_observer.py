@@ -105,7 +105,7 @@ def test_episode_boundaries_are_counted_and_the_environment_resets(make_experime
 
 
 def test_playback_speed_changes_only_the_observers_cadence(make_experiment):
-    experiment = make_experiment(environment=EnvironmentConfig(tick_skip=8, game_speed=100.0))
+    experiment = make_experiment(environment=EnvironmentConfig(tick_skip=8))
     experiment.write_checkpoint("ckpt-0001")
     config_before = (experiment.root / "config.json").read_bytes()
     observer, clock = build_observer(experiment)
@@ -130,7 +130,6 @@ def test_playback_speed_changes_only_the_observers_cadence(make_experiment):
     # The environment the observer plays, and the frozen configuration on disk,
     # are exactly as they were: speed is a cadence, not a setting.
     assert observer.settings.config.environment.tick_skip == 8
-    assert observer.settings.config.environment.game_speed == 100.0
     assert (experiment.root / "config.json").read_bytes() == config_before
 
 
@@ -339,7 +338,7 @@ def test_the_cadence_is_pinned_by_ticks_advanced_on_a_real_environment(make_expe
     from rocket_league_ai.observer.observer import TICKS_PER_SECOND, measure_ticks_per_step
     from rocket_league_ai.rewards.registry import build_reward_function
 
-    config = EnvironmentConfig(tick_skip=8, game_speed=100.0)
+    config = EnvironmentConfig(tick_skip=8)
     environment = build_env(
         config,
         build_reward_function(

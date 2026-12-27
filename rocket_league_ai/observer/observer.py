@@ -42,10 +42,8 @@ from rocket_league_ai.observer.snapshot import (
 )
 from rocket_league_ai.rewards.registry import RewardRegistryError, build_reward_function
 
-#: RocketSim's physics tick rate at the normal game speed.
+#: RocketSim's fixed physics tick rate.
 TICKS_PER_SECOND = 120.0
-#: ``EnvironmentConfig.game_speed`` value that means "normal speed".
-NORMAL_GAME_SPEED = 100.0
 #: How many tick timestamps the measured steps-per-second is taken over.
 RATE_WINDOW = 30
 
@@ -135,9 +133,7 @@ class ObserverSettings:
         tick-skipping wrapper advances ``tick_skip``). It is measured on the real
         environment rather than assumed, so real-time playback stays real time.
         """
-        environment = self.config.environment
-        ticks_per_second = TICKS_PER_SECOND * (environment.game_speed / NORMAL_GAME_SPEED)
-        return ticks_per_second / max(1, ticks_per_step)
+        return TICKS_PER_SECOND / max(1, ticks_per_step)
 
     def target_steps_per_second(self, ticks_per_step: int) -> float:
         return self.base_steps_per_second(ticks_per_step) * self.playback_speed
