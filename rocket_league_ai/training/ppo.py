@@ -4,6 +4,15 @@ This file is yours. It is empty on purpose: with nothing set here the trainer
 uses the installed learner's own defaults, which are the ones its author chose,
 rather than values invented by this app.
 
+Two sets of values live here, because the library keeps them in two places.
+
+## The optimiser and the update: the learner's parameters
+
+The learning rate is `optimizer_named_parameter_group_kwargs`, with one entry for
+the actor and one for the critic, which is how this library separates them:
+
+    "optimizer_named_parameter_group_kwargs": {"actor": {"lr": 3e-4}, "critic": {"lr": 1e-3}}
+
 Set only what you want to change, by its name in the learner's config model:
 
     PPO_PARAMETERS = {
@@ -33,6 +42,29 @@ this file sets still applies, so writing here is enough on its own.
 
 A name the learner does not know is reported by `parameter_problems()` with the
 name in it, so a typo shows up instead of doing nothing.
+
+## Gamma and GAE lambda: the trajectory processor's parameters
+
+These are not learner parameters. They belong to the trajectory processor, which
+turns rewards into returns, so they change the training signal rather than the
+optimiser:
+
+    TRAJECTORY_PROCESSOR_PARAMETERS = {
+        "gamma": 0.99,          # how far the return looks ahead
+        "lmbda": 0.95,          # GAE's mixing between one step and the full return
+        "standardize_rewards": True,
+        "reward_clip": 10.0,
+    }
+
+Same rules: set only what you want to change, a name the processor does not know
+is reported by name, and an empty dict means the library's defaults.
+
+## The value coefficient
+
+There is none in this library. `PPOLearner` adds the critic loss to the policy
+loss at a fixed weight of 1 (`total_loss = ppo_loss + value_loss`), with no
+parameter to change it. Offering `value_coef` here would give a knob that does
+nothing, so this file does not.
 """
 
 from __future__ import annotations
@@ -43,6 +75,15 @@ from rocket_league_ai.config.models import PPOConfig
 
 #: PPO parameter values, by the learner's own names. Empty means library defaults.
 PPO_PARAMETERS: dict[str, Any] = {}
+
+#: Trajectory processor values: gamma, lmbda and what shapes the returns.
+TRAJECTORY_PROCESSOR_PARAMETERS: dict[str, Any] = {}
+
+#: The trajectory processor's accepted names, written out for the same reason as
+#: KNOWN_PARAMETERS: importing it pulls torch into whichever process asks.
+KNOWN_TRAJECTORY_PARAMETERS: frozenset[str] = frozenset(
+    {"gamma", "lmbda", "max_returns_per_stats_increment", "reward_clip", "standardize_rewards"}
+)
 
 
 def ppo_overrides() -> dict[str, Any]:
@@ -102,6 +143,25 @@ def effective_overrides(config_overrides: dict[str, Any] | None = None) -> dict[
 def parameter_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
     """Report a parameter name the learner does not know, by name."""
     return PPOConfig(overrides=effective_overrides(config_overrides)).issues(known_parameter_names())
+
+
+def trajectory_processor_overrides(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The trajectory processor values that reach it, config.json winning a key."""
+    merged = dict(TRAJECTORY_PROCESSOR_PARAMETERS)
+    merged.update(config_overrides or {})
+    return merged
+
+
+def trajectory_parameter_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
+    """Report a trajectory processor name the library does not know, by name."""
+    known = KNOWN_TRAJECTORY_PARAMETERS or None
+    if known is None:
+        return []
+    return [
+        f"unknown trajectory processor parameter {key!r}"
+        for key in trajectory_processor_overrides(config_overrides)
+        if key not in known
+    ]
 
 
 def learner_parameters(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
