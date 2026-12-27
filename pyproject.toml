@@ -1,6 +1,6 @@
 [project]
 name = "rocket-league-ai"
-version = "0.2.0"
+version = "0.3.0"
 description = "Rocket League AI"
 requires-python = ">=3.11,<3.12"
 dependencies = [
