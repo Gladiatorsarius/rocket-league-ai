@@ -20,7 +20,7 @@ from rocket_league_ai.training.controller import ControllerError
 from rocket_league_ai.training.learner import LearnerError
 from rocket_league_ai.training.session import RunError, open_run
 from rocket_league_ai.training.trainer import Trainer, TrainerState
-from rocket_league_ai.training.writer import RunCheckpointWriter, architecture_of
+from rocket_league_ai.training.writer import RunCheckpointWriter, architecture_of, config_digest
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -103,8 +103,10 @@ def main(argv: list[str] | None = None) -> int:
             parts.controller,
             experiment=experiment.name,
             architecture=architecture_of(experiment, parts.spaces),
-            environment_steps=lambda: parts.backend.environment_steps,
+            # The library's own count, which is what a resume continues from.
+            environment_steps=lambda: parts.controller.cumulative_timesteps,
             iteration_offset=resumed_iteration(args.resume),
+            config_digest=config_digest(experiment),
         )
     try:
         trainer = Trainer(

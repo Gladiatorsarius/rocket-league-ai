@@ -353,6 +353,6 @@ def new_metadata(
         iteration=iteration,
         environment_steps=environment_steps,
         architecture=architecture,
-        created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
         **extra,
     )

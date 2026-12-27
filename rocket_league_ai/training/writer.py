@@ -9,11 +9,14 @@ evaluated without guessing what it was trained as.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from rocket_league_ai.config.io import to_dict
 from rocket_league_ai.config.models import ExperimentConfig
 from rocket_league_ai.environment.factory import EnvironmentSpaces
 from rocket_league_ai.training.checkpoints import (
@@ -26,6 +29,28 @@ from rocket_league_ai.training.checkpoints import (
 from rocket_league_ai.training.controller import checkpoint_folder, save_agent_controller
 from rocket_league_ai.training.learner import selected_networks
 from rocket_league_ai.training.trainer import CheckpointRef
+
+#: The packages a checkpoint was written with, recorded so a reader can compare.
+VERSION_PACKAGES = ("torch", "rlgym", "rlgym_learn", "rlgym_learn_algos", "rocket_league_ai")
+
+
+def config_digest(experiment: ExperimentConfig) -> str:
+    """A digest of the experiment a run was started from."""
+    payload = json.dumps(to_dict(experiment), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def library_versions() -> dict[str, str]:
+    """The versions of the packages a checkpoint has to be read back with."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    found: dict[str, str] = {}
+    for package in VERSION_PACKAGES:
+        try:
+            found[package] = version(package)
+        except PackageNotFoundError:
+            continue
+    return found
 
 
 def architecture_of(experiment: ExperimentConfig, spaces: EnvironmentSpaces) -> Architecture:
@@ -55,6 +80,7 @@ class RunCheckpointWriter:
         architecture: Architecture,
         environment_steps: Callable[[], int],
         iteration_offset: int = 0,
+        config_digest: str = "",
     ) -> None:
         self._controller = controller
         self._folder = Path(checkpoint_folder(controller))
@@ -64,6 +90,7 @@ class RunCheckpointWriter:
         # A resumed run counts its own iterations from zero, so the checkpoint it
         # was given supplies the number it continues from.
         self._iteration_offset = iteration_offset
+        self._config_digest = config_digest
 
     def __call__(self, iteration: int, note: str = "") -> CheckpointRef:
         before = self._folders()
@@ -81,10 +108,16 @@ class RunCheckpointWriter:
             self._environment_steps(),
             self._architecture,
             notes=note,
+            config_digest=self._config_digest,
+            library_versions=library_versions(),
         )
-        (folder / METADATA_FILE).write_text(
-            json.dumps(metadata.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        # Written beside the checkpoint and renamed into place, so a reader never
+        # sees a half-written metadata file.
+        temporary = folder / f".{METADATA_FILE}.tmp"
+        temporary.write_text(json.dumps(metadata.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with open(temporary, "rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temporary, folder / METADATA_FILE)
         return CheckpointRef(id=folder.name, path=str(folder))
 
     def metadata(self, checkpoint_id: str) -> CheckpointMetadata:

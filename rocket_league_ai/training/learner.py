@@ -226,12 +226,38 @@ def build_metrics_logger() -> Any:
     return PPOMetricsLogger()
 
 
+def _experience_buffer_class() -> type:
+    """The library's experience buffer, without pinned memory on a CPU-only machine.
+
+    The library pins the memory of its CPU tensor buffers, and pinned memory needs
+    a CUDA driver: on a machine without one the first append fails. Pinning only
+    speeds up a copy to a GPU, so leaving it off changes nothing that is learned.
+    """
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
+
+    class CpuExperienceBuffer(ExperienceBuffer):
+        def load(self, config: Any) -> None:
+            super().load(config)
+            self._unpin()
+
+        def _load_from_checkpoint(self) -> None:
+            super()._load_from_checkpoint()
+            self._unpin()
+
+        def _unpin(self) -> None:
+            for name in ("log_probs", "values", "advantages"):
+                buffer = getattr(self, name, None)
+                if buffer is not None:
+                    buffer.pin_memory = False
+
+    return CpuExperienceBuffer
+
+
 def build_experience_buffer() -> Any:
     """The buffer the learner collects trajectories into, over GAE."""
-    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
     from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessor
 
-    return ExperienceBuffer(GAETrajectoryProcessor())
+    return _experience_buffer_class()(GAETrajectoryProcessor())
 
 
 def trajectory_processor_config(config: ExperimentConfig) -> Any:

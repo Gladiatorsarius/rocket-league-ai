@@ -280,3 +280,37 @@ def test_an_iteration_that_collects_nothing_is_reported() -> None:
     config = ExperimentConfig(name="x", training=TrainingConfig(timesteps_per_iteration=0))
 
     assert any("timesteps_per_iteration" in problem for problem in config.issues())
+
+
+def test_the_buffer_does_not_pin_memory_on_a_machine_without_a_gpu() -> None:
+    """The library pins its CPU buffers, and pinning needs a CUDA driver."""
+    import tempfile
+
+    from rlgym_learn.basic_config import BaseConfigModel, ProcessConfigModel
+    from rocket_league_ai.training.controller import (
+        agent_controller_load_config,
+        build_agent_controller,
+        load_agent_controller,
+    )
+    from rocket_league_ai.training.session import serde_types
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        write_networks(tmp)
+        config = config_for(tmp)
+        controller = build_agent_controller(config)
+        controller.set_space_types({0: {"blue-0": (("real", 92), ("discrete", 90))}})
+        load_agent_controller(
+            controller,
+            agent_controller_load_config(
+                config,
+                base_config=BaseConfigModel(serde_types=serde_types()),
+                process_config=ProcessConfigModel(n_proc=1),
+                save_folder=str(tmp / "runs"),
+            ),
+        )
+
+    buffer = controller.experience_buffer
+    assert buffer.log_probs.pin_memory is False
+    assert buffer.values.pin_memory is False
+    assert buffer.advantages.pin_memory is False
