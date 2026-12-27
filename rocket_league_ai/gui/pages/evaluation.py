@@ -11,6 +11,7 @@ Training metrics are never shown here as an evaluation result.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
@@ -23,6 +24,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -36,6 +38,7 @@ from rocket_league_ai.gui.evaluation_service import (
     EvaluationProgress,
     EvaluationService,
     EvaluationServiceError,
+    QueuedRun,
 )
 from rocket_league_ai.gui.metrics_service import MetricsService, MetricsView
 from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold
@@ -44,6 +47,7 @@ from rocket_league_ai.gui.widgets.common import card
 from rocket_league_ai.training.metrics import EVALUATION
 
 _METRIC_COLUMNS = ("Metric", "Points", "First", "Last", "Minimum", "Maximum", "Mean")
+_QUEUE_COLUMNS = ("Checkpoint", "Episodes", "Seed", "State")
 _RESULT_COLUMNS = (
     "Checkpoint",
     "Best",
@@ -52,13 +56,15 @@ _RESULT_COLUMNS = (
     "Goals for",
     "Goals against",
     "Draws",
-    "Average return",
-    "Average length",
+    "Avg return",
+    "Avg length",
     "Seed",
-    "Recorded (UTC)",
+    "Recorded",
 )
 #: How often the page asks the evaluation process what it has said.
 POLL_INTERVAL_MS = 300
+#: Wide enough for a checkpoint's timestamped folder name to read in full.
+_CHECKPOINT_COLUMN_WIDTH = 190
 
 
 class EvaluationPage(PageScaffold):
@@ -84,6 +90,7 @@ class EvaluationPage(PageScaffold):
         self.checkpoint_service = CheckpointService(self.repository.root)
         self.view = MetricsView()
         self.progress = EvaluationProgress()
+        self.pending: list[QueuedRun] = []
         self.results: tuple[tuple[Path, EvaluationResult], ...] = ()
         self.best_path: Path | None = None
 
@@ -101,6 +108,7 @@ class EvaluationPage(PageScaffold):
 
         self.body.addWidget(self.selector_card)
         self.body.addWidget(self._build_run_card())
+        self.body.addWidget(self._build_queue_card())
         self.body.addWidget(self._build_results_card())
         self.body.addWidget(self._build_metrics_card())
 
@@ -108,6 +116,7 @@ class EvaluationPage(PageScaffold):
         self._timer.setInterval(POLL_INTERVAL_MS)
         self._timer.timeout.connect(self._poll)
 
+        self._show_queue()
         self.refresh_requested.connect(self.refresh)
         self.refresh()
 
@@ -203,6 +212,120 @@ class EvaluationPage(PageScaffold):
         self._show_progress(self.progress)
         self._timer.start()
 
+    def _build_queue_card(self) -> QWidget:
+        frame, layout = card(
+            "Queue",
+            "Several checkpoints can be queued and evaluated one after another, so a comparison "
+            "runs on the same machine with the same settings.",
+        )
+        self.queue_table = QTableWidget(0, len(_QUEUE_COLUMNS))
+        self.queue_table.setHorizontalHeaderLabels(list(_QUEUE_COLUMNS))
+        vertical_header = self.queue_table.verticalHeader()
+        if vertical_header is not None:
+            vertical_header.setVisible(False)
+            vertical_header.setDefaultSectionSize(30)
+        self.queue_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.queue_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.queue_table.setAlternatingRowColors(True)
+        header = self.queue_table.horizontalHeader()
+        if header is not None:
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            for column in range(1, len(_QUEUE_COLUMNS)):
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.queue_table)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.add_queue_button = QPushButton("Add to queue")
+        self.add_queue_button.setToolTip("Add the selected checkpoint with the settings above")
+        self.add_queue_button.clicked.connect(self._on_add_to_queue)
+        self.start_queue_button = QPushButton("Start queue")
+        self.start_queue_button.clicked.connect(self._on_start_queue)
+        self.clear_queue_button = QPushButton("Clear queue")
+        self.clear_queue_button.clicked.connect(self._on_clear_queue)
+        buttons.addWidget(self.add_queue_button)
+        buttons.addWidget(self.start_queue_button)
+        buttons.addWidget(self.clear_queue_button)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+
+        self.queue_label = QLabel("Nothing is queued.")
+        self.queue_label.setObjectName("detailCaption")
+        self.queue_label.setWordWrap(True)
+        layout.addWidget(self.queue_label)
+        layout.addStretch(1)
+        frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        return frame
+
+    def _on_add_to_queue(self) -> None:
+        self.clear_error()
+        checkpoint = self.checkpoint_combo.currentText().strip()
+        if not checkpoint:
+            self.show_error("Select a checkpoint before queueing it.")
+            return
+        self.pending.append(
+            QueuedRun(
+                checkpoint=checkpoint,
+                episodes=self.episodes_spin.value(),
+                seed=self.seed_spin.value() if self.seed_checkbox.isChecked() else None,
+            )
+        )
+        self._show_queue()
+
+    def _on_start_queue(self) -> None:
+        entry = self.selector.current_entry
+        if entry is None:
+            self.show_error("Select an experiment before starting the queue.")
+            return
+        if not self.pending:
+            self.show_error("Queue a checkpoint first.")
+            return
+        try:
+            self.evaluation_service.enqueue(
+                entry.root / "config.json", tuple(self.pending), experiment_root=entry.root
+            )
+        except EvaluationServiceError as exc:
+            self.show_error(str(exc))
+            return
+        self.pending.clear()
+        self._show_queue()
+        self._timer.start()
+
+    def _on_clear_queue(self) -> None:
+        self.pending.clear()
+        self.evaluation_service.clear_queue()
+        self._show_queue()
+
+    def _show_queue(self) -> None:
+        queued = [*self.evaluation_service.queue(), *self.pending]
+        self.queue_table.setRowCount(len(queued))
+        for row, item in enumerate(queued):
+            values = (
+                item.checkpoint,
+                str(item.episodes) if item.episodes else "the default",
+                "none" if item.seed is None else str(item.seed),
+                "waiting (not started)" if item in self.pending else item.state,
+            )
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                self.queue_table.setItem(row, column, cell)
+        self.queue_table.setFixedHeight(min(38 + len(queued) * 30 + 4, 240))
+        waiting = sum(1 for item in queued if item.state == "waiting" or item in self.pending)
+        running = sum(1 for item in queued if item.state == "running")
+        if not queued:
+            self.queue_label.setText("Nothing is queued.")
+        else:
+            parts = [f"{len(queued)} queued"]
+            if waiting:
+                parts.append(f"{waiting} waiting")
+            if running:
+                parts.append("one running")
+            self.queue_label.setText(", ".join(parts) + ". Runs go one at a time.")
+        self.start_queue_button.setEnabled(bool(self.pending))
+        self.clear_queue_button.setEnabled(bool(queued))
+        self.add_queue_button.setEnabled(self.checkpoint_combo.count() > 0)
+
     def _on_cancel(self) -> None:
         try:
             self.progress = self.evaluation_service.cancel()
@@ -214,6 +337,7 @@ class EvaluationPage(PageScaffold):
     def _poll(self) -> None:
         self.progress = self.evaluation_service.poll()
         self._show_progress(self.progress)
+        self._show_queue()
         if not self.progress.active:
             self._timer.stop()
             if self.progress.state == "finished":
@@ -286,8 +410,16 @@ class EvaluationPage(PageScaffold):
         self.results_table.setMaximumHeight(260)
         header = self.results_table.horizontalHeader()
         if header is not None:
-            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-            for column in range(1, len(_RESULT_COLUMNS)):
+            # A checkpoint is named by its timestamped folder, which is long: the name gets a
+            # width that holds one in full, and the mark beside it is fixed and narrow. The
+            # other columns size to their contents, so the table scrolls rather than hides a
+            # name when the window is narrower than the row.
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+            header.resizeSection(0, _CHECKPOINT_COLUMN_WIDTH)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+            header.resizeSection(1, 52)
+            header.setMinimumSectionSize(48)
+            for column in range(2, len(_RESULT_COLUMNS)):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.results_table)
 
@@ -526,8 +658,19 @@ def _result_values(result: EvaluationResult) -> tuple[str, ...]:
         _format_number(summary.average_return),
         _format_number(summary.average_length),
         "none" if result.settings.seed is None else str(result.settings.seed),
-        result.created_at,
+        _format_moment(result.created_at),
     )
+
+
+def _format_moment(value: str) -> str:
+    """A recorded moment as a person reads it: the date and the time, in UTC."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _format_metric(value: float | None) -> str:
