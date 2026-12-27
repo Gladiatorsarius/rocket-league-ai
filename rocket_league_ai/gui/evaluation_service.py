@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import queue
 import subprocess
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from queue import Empty, Queue
 from typing import Any
 
 from rocket_league_ai.evaluation.command import evaluation_command
@@ -53,10 +53,23 @@ class EvaluationProgress:
         return min(1.0, max(0.0, self.completed / self.total))
 
 
+@dataclass(frozen=True)
+class QueuedRun:
+    """One checkpoint waiting its turn, with the settings it will run with."""
+
+    checkpoint: str
+    episodes: int | None = None
+    seed: int | None = None
+    #: waiting, running, finished, cancelled or failed.
+    state: str = "waiting"
+    message: str = ""
+
+
 @dataclass
 class _Run:
     process: subprocess.Popen[str]
     progress: EvaluationProgress
+    index: int
 
 
 class EvaluationService:
@@ -65,8 +78,11 @@ class EvaluationService:
     def __init__(self, *, python: str | None = None) -> None:
         self._python = python
         self._run: _Run | None = None
+        self._queue: list[QueuedRun] = []
+        self._experiment_root: Path | None = None
+        self._config_path: Path | None = None
         self._lock = threading.Lock()
-        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._lines: Queue[str | None] = Queue()
 
     # -- what the page asks ------------------------------------------------
 
@@ -101,6 +117,91 @@ class EvaluationService:
     def clear_best(self, experiment_root: str | Path) -> None:
         ResultStore(Path(experiment_root) / "evaluations").clear_best()
 
+    # -- the queue --------------------------------------------------------
+
+    def enqueue(
+        self,
+        config_path: str | Path,
+        items: Sequence[QueuedRun],
+        *,
+        experiment_root: str | Path,
+    ) -> tuple[QueuedRun, ...]:
+        """Add checkpoints to the queue, and start the first one if nothing is running."""
+        if not items:
+            raise EvaluationServiceError("there is nothing to queue")
+        for item in items:
+            if not item.checkpoint.strip():
+                raise EvaluationServiceError("every queued evaluation needs a checkpoint")
+        with self._lock:
+            self._config_path = Path(config_path)
+            self._experiment_root = Path(experiment_root)
+            self._queue.extend(items)
+        self._advance()
+        return self.queue()
+
+    def queue(self) -> tuple[QueuedRun, ...]:
+        """What is queued, in the order it will run."""
+        with self._lock:
+            return tuple(self._queue)
+
+    def clear_queue(self) -> tuple[QueuedRun, ...]:
+        """Drop the runs that have not started yet. The one running keeps running."""
+        with self._lock:
+            self._queue = [item for item in self._queue if item.state != "waiting"]
+        return self.queue()
+
+    def _advance(self) -> None:
+        """Start the next waiting run, unless one is already going."""
+        with self._lock:
+            if self._run is not None and self._run.process.poll() is None:
+                return
+            index = next(
+                (position for position, item in enumerate(self._queue) if item.state == "waiting"),
+                None,
+            )
+            if index is None or self._config_path is None or self._experiment_root is None:
+                return
+            item = self._queue[index]
+            command = evaluation_command(
+                str(self._config_path),
+                item.checkpoint,
+                experiment_root=str(self._experiment_root),
+                episodes=item.episodes,
+                seed=item.seed,
+                python=self._python,
+            )
+            try:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+            except OSError as exc:
+                self._queue[index] = replace(
+                    item, state="failed", message=f"the evaluation process could not start: {exc}"
+                )
+                return
+            self._queue[index] = replace(item, state="running", message="starting")
+            self._run = _Run(
+                process=process,
+                progress=EvaluationProgress(
+                    state="running",
+                    checkpoint=item.checkpoint,
+                    total=item.episodes or 0,
+                    message=f"evaluating {item.checkpoint}",
+                ),
+                index=index,
+            )
+        threading.Thread(
+            target=self._read_lines,
+            args=(process, self._lines),
+            daemon=True,
+            name="evaluation-reader",
+        ).start()
+
     def start(
         self,
         config_path: str | Path,
@@ -111,7 +212,30 @@ class EvaluationService:
         seed: int | None = None,
         arguments: Sequence[str] | None = None,
     ) -> EvaluationProgress:
-        """Start one evaluation, or refuse because one is already running."""
+        """Run one evaluation now, or refuse because one is already running.
+
+        The run goes ahead of anything already queued, and the entries that are
+        waiting keep their place: starting one run does not throw the queue away.
+        """
+        if not checkpoint.strip():
+            raise EvaluationServiceError("select a checkpoint to evaluate")
+        if arguments is not None:
+            return self._start_with_command(arguments, checkpoint, episodes)
+        with self._lock:
+            if self._run is not None and self._run.process.poll() is None:
+                raise EvaluationServiceError(
+                    "an evaluation is already running; cancel it before starting another"
+                )
+            self._config_path = Path(config_path)
+            self._experiment_root = Path(experiment_root)
+            self._queue.insert(0, QueuedRun(checkpoint=checkpoint, episodes=episodes, seed=seed))
+        self._advance()
+        return self.progress()
+
+    def _start_with_command(
+        self, command: Sequence[str], checkpoint: str, episodes: int | None
+    ) -> EvaluationProgress:
+        """Start a run from a caller's own command line, used by the tests."""
         if not checkpoint.strip():
             raise EvaluationServiceError("select a checkpoint to evaluate")
         with self._lock:
@@ -119,21 +243,13 @@ class EvaluationService:
                 raise EvaluationServiceError(
                     "an evaluation is already running; cancel it before starting another"
                 )
-        command = (
-            list(arguments)
-            if arguments is not None
-            else evaluation_command(
-                str(config_path),
-                checkpoint,
-                experiment_root=str(experiment_root),
-                episodes=episodes,
-                seed=seed,
-                python=self._python,
+            index = len(self._queue)
+            self._queue.append(
+                replace(QueuedRun(checkpoint=checkpoint, episodes=episodes), state="running")
             )
-        )
         try:
             process = subprocess.Popen(
-                command,
+                list(command),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -141,8 +257,13 @@ class EvaluationService:
                 bufsize=1,
             )
         except OSError as exc:
+            with self._lock:
+                self._queue[index] = replace(
+                    self._queue[index],
+                    state="failed",
+                    message=f"the evaluation process could not start: {exc}",
+                )
             raise EvaluationServiceError(f"the evaluation process could not start: {exc}") from exc
-
         started = EvaluationProgress(
             state="running",
             checkpoint=checkpoint,
@@ -150,7 +271,7 @@ class EvaluationService:
             message=f"evaluating {checkpoint}",
         )
         with self._lock:
-            self._run = _Run(process=process, progress=started)
+            self._run = _Run(process=process, progress=started, index=index)
         threading.Thread(
             target=self._read_lines,
             args=(process, self._lines),
@@ -186,7 +307,7 @@ class EvaluationService:
         while True:
             try:
                 line = self._lines.get_nowait()
-            except queue.Empty:
+            except Empty:
                 break
             if line is None:
                 break
@@ -204,7 +325,26 @@ class EvaluationService:
                         f"(exit code {run.process.returncode})"
                     ),
                 )
-            return run.progress
+            finished = not run.progress.active
+            if finished:
+                self._record(run.index, run.progress)
+                self._run = None
+            progress = run.progress
+        if finished:
+            self._advance()
+            with self._lock:
+                following = self._run
+            if following is not None:
+                return following.progress
+        return progress
+
+    def _record(self, index: int, progress: EvaluationProgress) -> None:
+        """Write what became of one queued run into the queue itself."""
+        if not 0 <= index < len(self._queue):
+            return
+        self._queue[index] = replace(
+            self._queue[index], state=progress.state, message=progress.message
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -220,7 +360,7 @@ class EvaluationService:
 
     # -- what the process says --------------------------------------------
 
-    def _read_lines(self, process: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
+    def _read_lines(self, process: subprocess.Popen[str], lines: Queue[str | None]) -> None:
         try:
             assert process.stdout is not None
             for line in process.stdout:

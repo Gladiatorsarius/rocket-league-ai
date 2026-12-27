@@ -249,3 +249,75 @@ def test_the_page_marks_and_clears_the_best_result(qapp, experiments_root: Path)
     assert older.is_file() and newer.is_file(), "clearing the mark keeps both results"
     assert len(store.paths()) == 2
     page.close()
+
+
+def test_a_recorded_result_shows_its_moment_and_the_full_checkpoint_name(
+    qapp, experiments_root: Path
+) -> None:
+    """A checkpoint folder is a long timestamp, so the column holds one, and the moment reads."""
+    from rocket_league_ai.evaluation.results import (
+        EvaluationResult,
+        EvaluationSettings,
+        EvaluationSummary,
+        ResultStore,
+    )
+
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    store = ResultStore(paths["root"] / "evaluations")
+    store.save(
+        EvaluationResult(
+            checkpoint="2026-12-27_18-40-12",
+            experiment="baseline",
+            settings=EvaluationSettings(episodes=2),
+            summary=EvaluationSummary(episodes=2, returns=(1.0, 1.0), lengths=(3, 3)),
+            created_at="2026-12-27T18:40:12.123456+00:00",
+        )
+    )
+
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.resize(1180, 900)
+    page.show()
+    qapp.processEvents()
+    page.selector.combo.setCurrentText("baseline")
+    qapp.processEvents()
+
+    assert page.results_table.item(0, 0).text() == "2026-12-27_18-40-12"
+    assert page.results_table.columnWidth(0) >= 180, "a timestamped name needs room"
+    assert page.results_table.item(0, 10).text() == "2026-12-27 18:40 UTC"
+    assert page.results_table.horizontalHeaderItem(10).text() == "Recorded"
+    page.close()
+
+
+def test_several_checkpoints_can_be_queued_and_cleared(qapp, experiments_root: Path) -> None:
+    """A comparison queues its checkpoints, then runs them one after another."""
+    from rocket_league_ai.config.io import create_experiment_layout
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.evaluation_service import QueuedRun
+
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+    page.selector.combo.setCurrentText("baseline")
+    qapp.processEvents()
+
+    # the queue is what is under test here, not where the checkpoints come from
+    page.pending = [
+        QueuedRun(checkpoint="ckpt-0001", episodes=2),
+        QueuedRun(checkpoint="ckpt-0002", episodes=2, seed=7),
+    ]
+    page._show_queue()
+
+    assert page.queue_table.rowCount() == 2
+    assert "2 queued" in page.queue_label.text()
+    assert page.queue_table.item(0, 3).text() == "waiting (not started)"
+    assert page.queue_table.item(1, 2).text() == "7"
+    assert page.start_queue_button.isEnabled()
+
+    page._on_clear_queue()
+
+    assert page.queue_table.rowCount() == 0
+    assert page.queue_label.text() == "Nothing is queued."
+    assert not page.start_queue_button.isEnabled()
+    page.close()

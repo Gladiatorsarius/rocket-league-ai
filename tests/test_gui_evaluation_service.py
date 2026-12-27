@@ -16,6 +16,7 @@ from rocket_league_ai.gui.evaluation_service import (
     EvaluationProgress,
     EvaluationService,
     EvaluationServiceError,
+    QueuedRun,
 )
 
 
@@ -161,3 +162,67 @@ def test_recorded_results_are_listed_newest_first(tmp_path) -> None:
 
     assert [result.checkpoint for result in found] == ["ckpt-0002", "ckpt-0001"]
     assert service.results(tmp_path / "missing") == ()
+
+
+def test_a_queue_runs_one_evaluation_after_another(tmp_path) -> None:
+    """Queued checkpoints run in order, and each says what became of it."""
+    service = EvaluationService()
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    service.enqueue(
+        config,
+        (
+            QueuedRun(checkpoint="ckpt-0001", episodes=1),
+            QueuedRun(checkpoint="ckpt-0002", episodes=1),
+        ),
+        experiment_root=tmp_path,
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            service.poll()
+            states = [item.state for item in service.queue()]
+            if "running" not in states and "waiting" not in states:
+                break
+            time.sleep(0.05)
+    finally:
+        service.close()
+
+    states = [item.state for item in service.queue()]
+    # the checkpoints do not exist in this fake experiment, so each run reports its failure
+    assert states == ["failed", "failed"], "both ran, one after the other"
+
+
+def test_starting_one_run_now_keeps_the_entries_that_are_waiting(tmp_path) -> None:
+    """The Start button runs a checkpoint now; it does not throw the queue away."""
+    service = EvaluationService()
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    service._config_path = config
+    service._experiment_root = tmp_path
+    service._queue = [QueuedRun(checkpoint="ckpt-0009")]
+    try:
+        service.start(config, "ckpt-0001", experiment_root=tmp_path, episodes=1)
+        queued = [item.checkpoint for item in service.queue()]
+    finally:
+        service.close()
+
+    assert queued[:2] == ["ckpt-0001", "ckpt-0009"], "the run started now, the queue kept its entry"
+
+
+def test_the_queue_can_be_cleared_before_it_runs(tmp_path) -> None:
+    service = EvaluationService()
+    service._config_path = tmp_path / "config.json"
+    service._experiment_root = tmp_path
+    service._queue = [QueuedRun(checkpoint="ckpt-0001"), QueuedRun(checkpoint="ckpt-0002")]
+
+    remaining = service.clear_queue()
+
+    assert remaining == ()
+
+
+def test_queueing_nothing_is_refused() -> None:
+    service = EvaluationService()
+
+    with pytest.raises(EvaluationServiceError, match="nothing to queue"):
+        service.enqueue("config.json", (), experiment_root="experiments/demo")
