@@ -116,3 +116,28 @@ def test_sample_values_are_floats():
     sample = MetricsLog(TRAINING).append(1, {"reward": 1})
     assert isinstance(sample, MetricSample)
     assert isinstance(sample.values["reward"], float)
+
+
+
+def test_reading_a_large_log_back_does_not_sort_it_once_per_row():
+    """Sorting after every append made loading a log quadratic: 30k rows took 10s."""
+    import time
+
+    log = MetricsLog(TRAINING)
+    started = time.monotonic()
+    for iteration in range(30_000):
+        log.append(iteration, {"reward": 1.0})
+    elapsed = time.monotonic() - started
+
+    assert len(log) == 30_000
+    assert elapsed < 2.0, f"30k appends took {elapsed:.1f}s, which is the quadratic path again"
+
+
+def test_an_out_of_order_sample_is_placed_in_order_and_replaces_a_repeat():
+    log = MetricsLog(TRAINING)
+    for iteration in (5, 1, 3):
+        log.append(iteration, {"reward": float(iteration)})
+    log.append(3, {"reward": 99.0})
+
+    assert [sample.iteration for sample in log.samples] == [1, 3, 5]
+    assert log.series("reward") == ((1, 1.0), (3, 99.0), (5, 5.0))

@@ -10,6 +10,7 @@ for a metric that was never recorded.
 from __future__ import annotations
 
 import csv
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,16 +66,25 @@ class MetricsLog:
         return tuple(self._samples)
 
     def append(self, iteration: int, values: dict[str, float]) -> MetricSample:
-        """Record one sample. A repeated iteration replaces the earlier one."""
+        """Record one sample, keeping the log ordered by iteration.
+
+        The next iteration is the common case and costs nothing to append. A
+        sample that arrives out of order is placed with a binary search, so
+        reading a log of n rows back costs n placements rather than n sorts.
+        A repeated iteration replaces the sample already there.
+        """
         if iteration < 0:
             raise MetricsError("iteration must not be negative")
         clean = {name: float(value) for name, value in values.items()}
         sample = MetricSample(iteration=iteration, values=clean)
-        if self._samples and self._samples[-1].iteration == iteration:
-            self._samples[-1] = sample
-        else:
+        if not self._samples or iteration > self._samples[-1].iteration:
             self._samples.append(sample)
-            self._samples.sort(key=lambda item: item.iteration)
+            return sample
+        index = bisect_left(self._samples, iteration, key=lambda item: item.iteration)
+        if index < len(self._samples) and self._samples[index].iteration == iteration:
+            self._samples[index] = sample
+        else:
+            self._samples.insert(index, sample)
         return sample
 
     def names(self) -> tuple[str, ...]:
