@@ -97,7 +97,10 @@ def test_a_finished_run_reads_completed_and_keeps_its_last_numbers() -> None:
 
     assert snapshot.training_status is TrainingStatus.COMPLETED
     assert snapshot.ppo_iteration == 1000
+    # Nothing left to do, so the ETA is zero rather than unknown, and the rate it
+    # achieved is still reported because that is a measurement.
     assert snapshot.eta_seconds == 0.0
+    assert snapshot.steps_per_second > 0.0
 
 
 def test_an_error_and_a_log_reach_the_event_panel_with_their_severity() -> None:
@@ -129,3 +132,112 @@ def test_the_reward_description_says_when_nothing_is_configured() -> None:
     assert "refuses to start" in empty.reward_configuration
 
     assert snapshot_of(EventStore()).reward_configuration == "touch x2"
+
+
+def test_elapsed_counts_only_time_spent_running() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "idle", "detail": "not started"}), now=START)
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START + timedelta(seconds=100))
+    store.apply(Message("status", {"status": "paused", "detail": "paused"}), now=START + timedelta(seconds=110))
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START + timedelta(seconds=200))
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 2.0, "timesteps": 400.0}}),
+        now=START + timedelta(seconds=205),
+    )
+
+    snapshot = snapshot_of(store)
+
+    # 100s idle, 10s running, 90s paused, 5s running.
+    assert snapshot.elapsed_seconds == 15.0
+    assert snapshot.steps_per_second == 400.0 / 15.0
+
+
+def test_a_paused_run_keeps_its_measured_rate_but_gives_no_estimate() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 10.0, "timesteps": 2080.0}}),
+        now=START + timedelta(seconds=10),
+    )
+    store.apply(Message("status", {"status": "paused", "detail": "paused"}), now=START + timedelta(seconds=11))
+
+    snapshot = snapshot_of(store)
+
+    # The rate it achieved is a measurement and stays; when it will resume is not
+    # known, so there is no estimate.
+    assert snapshot.steps_per_second == 2080.0 / 11.0
+    assert snapshot.eta_seconds is None
+
+
+def test_a_new_run_starts_from_zero_again() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0, "average_reward": 1.2}}),
+        now=START + timedelta(seconds=10),
+    )
+
+    store.reset(now=START + timedelta(seconds=60))
+
+    assert store.iteration == 0
+    assert store.environment_steps == 0
+    assert store.reward_history == []
+    assert store.average_reward is None
+    assert store.elapsed_seconds == 0.0
+
+
+def test_a_re_sent_iteration_replaces_its_point_instead_of_stacking_one() -> None:
+    store = EventStore()
+    store.apply(Message("metrics", {"metrics": {"iteration": 3.0, "average_reward": 1.0}}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 3.0, "average_reward": 1.4}}), now=START)
+
+    assert [(point.iteration, point.average_reward) for point in store.reward_history] == [(3, 1.4)]
+
+
+def test_an_unknown_status_is_reported_rather_than_read_as_idle() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "warming up", "detail": "?"}), now=START)
+
+    assert store.unknown_statuses == ["warming up"]
+    assert snapshot_of(store).recent_events[-1].severity is Severity.WARNING
+
+
+def test_a_new_run_does_not_mix_its_numbers_with_the_finished_one() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 500.0, "timesteps": 10000.0, "average_reward": 1.0}}),
+        now=START + timedelta(seconds=50),
+    )
+    store.apply(
+        Message("status", {"status": "completed", "detail": "reached the target iteration"}),
+        now=START + timedelta(seconds=51),
+    )
+
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START + timedelta(seconds=60))
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 1.0, "timesteps": 208.0}}),
+        now=START + timedelta(seconds=61),
+    )
+
+    assert store.iteration == 1
+    assert store.environment_steps == 208
+    assert store.reward_history == []
+
+
+def test_an_iteration_going_backwards_resets_the_run() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0}}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 2.0, "timesteps": 208.0}}), now=START)
+
+    assert store.iteration == 2
+    assert store.environment_steps == 208
+
+
+def test_unknown_statuses_do_not_grow_without_bound() -> None:
+    store = EventStore()
+    for index in range(50):
+        store.apply(Message("status", {"status": f"odd {index}", "detail": ""}), now=START)
+
+    assert len(store.unknown_statuses) == 20

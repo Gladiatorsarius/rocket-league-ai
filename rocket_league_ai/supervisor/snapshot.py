@@ -27,6 +27,8 @@ from rocket_league_ai.dashboard.models import (
 
 #: How many events the pages keep for the log panel.
 RECENT_EVENT_LIMIT = 50
+#: How many reward points a chart can carry.
+REWARD_HISTORY_LIMIT = 5000
 
 
 def _status_of(value: str) -> TrainingStatus:
@@ -56,10 +58,30 @@ class EventStore:
     episodes: int = 0
     average_reward: float | None = None
     reward_history: list[RewardPoint] = field(default_factory=list)
+    #: Identifiers of the checkpoints the worker reported. The summaries the page
+    #: shows are handed to `build_snapshot`, because a summary needs the file's
+    #: size and its metadata, which the event does not carry.
     checkpoints: list[str] = field(default_factory=list)
     events: list[DashboardEvent] = field(default_factory=list)
     started_at: datetime | None = None
     last_event_at: datetime | None = None
+    running_seconds: float = 0.0
+    running_since: datetime | None = None
+    unknown_statuses: list[str] = field(default_factory=list)
+
+    def reset(self, now: datetime | None = None) -> None:
+        """Start over for a new run: the numbers, the history and the clock."""
+        timestamp = now or datetime.now(UTC)
+        keep_events = list(self.events)
+        self.__dict__.update(EventStore().__dict__)
+        self.events = keep_events
+        self.started_at = timestamp
+        self.last_event_at = timestamp
+
+    def _stop_clock(self, timestamp: datetime) -> None:
+        if self.running_since is not None:
+            self.running_seconds += max(0.0, (timestamp - self.running_since).total_seconds())
+            self.running_since = None
 
     def apply(self, message: Message, *, source: str = "trainer", now: datetime | None = None) -> None:
         """Take one worker event into the record."""
@@ -70,13 +92,42 @@ class EventStore:
         self.last_event_at = timestamp
 
         if message.type == "status":
-            self.status = _status_of(str(payload.get("status", "")))
+            raw = str(payload.get("status", ""))
+            new_status = _status_of(raw)
+            if new_status is TrainingStatus.RUNNING and self.status in (
+                TrainingStatus.COMPLETED,
+                TrainingStatus.FAILED,
+                TrainingStatus.IDLE,
+            ):
+                # A run starting from a finished or idle state is a new run, not
+                # a continuation, so the old numbers go.
+                self.reset(now=timestamp)
+            if raw and new_status is TrainingStatus.IDLE and raw != TrainingStatus.IDLE.value:
+                # An unrecognised status is reported, not quietly read as idle.
+                if raw not in self.unknown_statuses and len(self.unknown_statuses) < 20:
+                    self.unknown_statuses.append(raw)
+                self.events.append(
+                    DashboardEvent(
+                        timestamp=timestamp,
+                        severity=Severity.WARNING,
+                        source=source,
+                        message=f"the worker reported an unknown status {raw!r}",
+                    )
+                )
+            if new_status is TrainingStatus.RUNNING and self.status is not TrainingStatus.RUNNING:
+                self.running_since = timestamp
+            elif new_status is not TrainingStatus.RUNNING:
+                self._stop_clock(timestamp)
+            self.status = new_status
             self.detail = str(payload.get("detail", ""))
         elif message.type == "metrics":
             values = payload.get("metrics", {})
             if isinstance(values, dict):
                 iteration = values.get("iteration")
                 if isinstance(iteration, (int, float)):
+                    if int(iteration) < self.iteration:
+                        # The counter went backwards, which only a new run does.
+                        self.reset(now=timestamp)
                     self.iteration = int(iteration)
                 steps = values.get("timesteps")
                 if isinstance(steps, (int, float)):
@@ -87,7 +138,17 @@ class EventStore:
                 reward = values.get("average_reward")
                 if isinstance(reward, (int, float)):
                     self.average_reward = float(reward)
-                    self.reward_history.append(RewardPoint(iteration=self.iteration, average_reward=float(reward)))
+                    point = RewardPoint(iteration=self.iteration, average_reward=float(reward))
+                    # A re-sent iteration replaces its point instead of stacking a
+                    # second one, so a re-read log cannot bend the chart.
+                    for index, existing in enumerate(self.reward_history):
+                        if existing.iteration == point.iteration:
+                            self.reward_history[index] = point
+                            break
+                    else:
+                        self.reward_history.append(point)
+                    if len(self.reward_history) > REWARD_HISTORY_LIMIT:
+                        del self.reward_history[:-REWARD_HISTORY_LIMIT]
         elif message.type == "checkpoint_saved":
             identifier = payload.get("checkpoint")
             if isinstance(identifier, str):
@@ -106,12 +167,19 @@ class EventStore:
 
     @property
     def elapsed_seconds(self) -> float:
-        if self.started_at is None or self.last_event_at is None:
-            return 0.0
-        return max(0.0, (self.last_event_at - self.started_at).total_seconds())
+        """Time spent running, with idle and paused time left out."""
+        running = self.running_seconds
+        if self.running_since is not None and self.last_event_at is not None:
+            running += max(0.0, (self.last_event_at - self.running_since).total_seconds())
+        return running
 
     @property
     def steps_per_second(self) -> float:
+        """Steps per second spent running, whatever the run is doing now.
+
+        This measures what happened rather than predicting, so a paused or
+        finished run still reports the rate it achieved.
+        """
         elapsed = self.elapsed_seconds
         return self.environment_steps / elapsed if elapsed > 0 else 0.0
 
@@ -135,7 +203,11 @@ def build_snapshot(
         # Nothing has run yet, so there is no rate to estimate from.
         eta = None
     elif remaining == 0:
+        # Nothing left to do, so nothing left to wait for.
         eta = 0.0
+    elif store.status is not TrainingStatus.RUNNING:
+        # A paused run does not know when it will resume, so it gives no estimate.
+        eta = None
     else:
         eta = remaining / (store.iteration / max(store.elapsed_seconds, 1e-9))
     return DashboardSnapshot(
