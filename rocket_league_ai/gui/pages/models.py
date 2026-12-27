@@ -34,6 +34,7 @@ class ModelsPage(PageScaffold):
         self.service = service if service is not None else NetworkRegistryService()
         self.entries: tuple[NetworkEntry, ...] = ()
         self.search_paths: tuple[str, ...] = ()
+        self.discovery_failed = False
 
         self.selector_card, selector_layout = card(
             "Experiment",
@@ -128,6 +129,7 @@ class ModelsPage(PageScaffold):
         )
         entries, error = self.service.discover(self.search_paths)
         self.entries = entries
+        self.discovery_failed = error is not None
         if error is not None:
             self.set_status("Discovery error", "danger")
             self.show_error(error)
@@ -156,7 +158,11 @@ class ModelsPage(PageScaffold):
             self.empty_label.setVisible(False)
         else:
             self.empty_label.setVisible(True)
-            if not self.search_paths:
+            if self.discovery_failed:
+                self.empty_label.setText(
+                    "Discovery failed, so this page cannot say what is registered. The error is shown above."
+                )
+            elif not self.search_paths:
                 self.empty_label.setText(
                     "No search paths are configured for this experiment, so nothing was looked for. "
                     "An empty registry is a valid state: the project commits no network implementation."

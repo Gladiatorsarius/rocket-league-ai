@@ -151,6 +151,43 @@ def test_a_non_numeric_value_is_reported_not_dropped(qapp, experiments_root: Pat
     page.close()
 
 
+def test_a_broken_training_log_does_not_hide_a_good_evaluation_log(qapp, experiments_root: Path):
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    (paths["metrics"] / "training_metrics.csv").write_text(
+        "kind,iteration,reward\ntraining,oops,1.0\n", encoding="utf-8"
+    )
+    recorder = MetricsRecorder()
+    recorder.log(EVALUATION).append(10, {"win_rate": 0.5})
+    recorder.log(EVALUATION).to_csv(paths["metrics"] / "evaluation_metrics.csv")
+
+    page = AnalyticsPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert page.error_banner.isVisible()
+    assert "iteration is not a whole number" in page.error_banner.text()
+    assert "Training: could not be read" in page.names_label.text()
+    assert "Evaluation: win_rate" in page.names_label.text()
+
+    page.kind_picker.setCurrentIndex(1)
+    qapp.processEvents()
+    assert page.metric_picker.currentText() == "win_rate"
+    assert page.chart.points == [(10, 0.5)]
+    page.close()
+
+
+def test_a_tiny_value_is_not_rounded_away(qapp, experiments_root: Path):
+    write_metrics(experiments_root, "baseline", {10: {"reward": 1e-6}})
+    page = AnalyticsPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    values = {name: label.text() for name, label in page.summary_grid.values.items()}
+    assert values["mean"] == "1.000e-06"
+    assert values["mean"] != "0.0000"
+    page.close()
+
+
 def test_the_page_says_live_metrics_are_not_implemented(qapp, experiments_root: Path):
     page = AnalyticsPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
     page.show()

@@ -152,6 +152,43 @@ def test_an_unimportable_reward_module_is_a_discovery_error(qapp, experiments_ro
     page.close()
 
 
+def test_a_discovery_failure_is_not_reported_as_not_registered(qapp, experiments_root: Path, tmp_path: Path):
+    broken = tmp_path / "broken_rewards"
+    broken.mkdir()
+    (broken / "broken.py").write_text("import this_module_does_not_exist\n", encoding="utf-8")
+    make_experiment(
+        experiments_root,
+        "baseline",
+        RewardConfig(
+            components=(RewardComponentConfig(name="constant", weight=1.0),),
+            search_paths=(str(broken),),
+        ),
+    )
+    page = RewardsPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert table_cells(page.configured_table) == [["constant", "1", "Yes", "unknown (discovery failed)"]]
+    assert not page.warning_label.isVisible()
+    assert "Discovery failed" in page.empty_label.text()
+    assert "empty registry is a valid state" not in page.empty_label.text()
+    page.close()
+
+
+def test_an_unreadable_configuration_does_not_claim_there_are_no_components(qapp, experiments_root: Path):
+    directory = experiments_root / "broken"
+    directory.mkdir()
+    (directory / "config.json").write_text("{not json", encoding="utf-8")
+    page = RewardsPage(ExperimentRepository(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert "could not be read" in page.configured_empty_label.text()
+    assert "configures no reward components" not in page.configured_empty_label.text()
+    assert not page.warning_label.isVisible()
+    page.close()
+
+
 def test_the_page_says_editing_weights_is_not_implemented(qapp, experiments_root: Path):
     page = RewardsPage(ExperimentRepository(experiments_root))
     page.show()

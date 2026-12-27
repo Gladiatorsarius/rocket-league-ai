@@ -128,9 +128,9 @@ class AnalyticsPage(PageScaffold):
             self.files_label.setText(
                 f"No metric log under {entry.root / 'metrics'}. Nothing has recorded a metric there yet."
             )
-        if self.view.error is not None:
+        if self.view.first_error is not None:
             self.set_status("Metric log error", "danger")
-            self.show_error(self.view.error)
+            self.show_error(self.view.first_error)
         elif not self.view.has_data:
             self.set_status("No metrics recorded", "warning")
         else:
@@ -151,10 +151,8 @@ class AnalyticsPage(PageScaffold):
             self.metric_name = names[0] if names else None
         self._update_series()
 
-        training_names = ", ".join(self.view.training.names()) or "none recorded"
-        evaluation_names = ", ".join(self.view.evaluation.names()) or "none recorded"
         self.names_label.setText(
-            f"Training: {training_names}\nEvaluation: {evaluation_names}"
+            f"Training: {_names_text(self.view, TRAINING)}\nEvaluation: {_names_text(self.view, EVALUATION)}"
         )
 
     def _on_kind_changed(self, index: int) -> None:
@@ -183,11 +181,12 @@ class AnalyticsPage(PageScaffold):
             if points
             else "No points"
         )
+        stopped = " · reading stopped early: the log has a problem" if self.view.error(self.kind) else ""
         self.series_label.setText(
             f"{self.metric_name} · {summary.count} points · "
-            f"iterations {points[0][0]:,} to {points[-1][0]:,}"
+            f"iterations {points[0][0]:,} to {points[-1][0]:,}{stopped}"
             if points
-            else f"{self.metric_name} has no recorded points."
+            else f"{self.metric_name} has no recorded points.{stopped}"
         )
         self.summary_grid.set_values(
             {
@@ -202,4 +201,16 @@ class AnalyticsPage(PageScaffold):
 
 
 def _value(value: float | None) -> str:
-    return "Unavailable" if value is None else f"{value:,.4f}"
+    """A number a reader can act on: fixed decimals for ordinary values, exponent for tiny ones."""
+    if value is None:
+        return "Unavailable"
+    if value != 0 and abs(value) < 0.001:
+        return f"{value:.3e}"
+    return f"{value:,.4f}"
+
+
+def _names_text(view: MetricsView, kind: str) -> str:
+    if view.error(kind) is not None:
+        return "could not be read"
+    names = ", ".join(view.log(kind).names())
+    return names or "none recorded"

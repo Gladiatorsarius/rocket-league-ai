@@ -37,6 +37,8 @@ class RewardsPage(PageScaffold):
         self.service = service if service is not None else RewardRegistryService()
         self.entries: tuple[RewardEntry, ...] = ()
         self.search_paths: tuple[str, ...] = ()
+        self.discovery_failed = False
+        self.config_error: str | None = None
 
         self.selector_card, selector_layout = card(
             "Experiment",
@@ -136,11 +138,14 @@ class RewardsPage(PageScaffold):
         if entry.error is not None:
             self.entries = ()
             self.search_paths = ()
+            self.discovery_failed = False
+            self.config_error = entry.error
             self.search_paths_label.setText(str(entry.config_path))
             self.set_status("Configuration error", "danger")
             self.show_error(entry.error)
             self._fill_tables(None)
             return
+        self.config_error = None
         config = entry.config
         reward_config = config.rewards if config is not None else None
         self.search_paths = reward_config.search_paths if reward_config is not None else ()
@@ -149,6 +154,7 @@ class RewardsPage(PageScaffold):
         )
         entries, error = self.service.discover(self.search_paths)
         self.entries = entries
+        self.discovery_failed = error is not None
         if error is not None:
             self.set_status("Discovery error", "danger")
             self.show_error(error)
@@ -179,7 +185,11 @@ class RewardsPage(PageScaffold):
         self.table.setFixedHeight(min(38 + max(1, len(self.entries)) * 30 + 4, 240))
         self.empty_label.setVisible(not self.entries)
         if not self.entries:
-            if not self.search_paths:
+            if self.discovery_failed:
+                self.empty_label.setText(
+                    "Discovery failed, so this page cannot say what is registered. The error is shown above."
+                )
+            elif not self.search_paths:
                 self.empty_label.setText(
                     "No search paths are configured for this experiment, so nothing was looked for. "
                     "An empty registry is a valid state."
@@ -196,9 +206,9 @@ class RewardsPage(PageScaffold):
         for row, component in enumerate(components):
             configured_values: tuple[str, ...] = (
                 component.name,
-                f"{component.weight:g}",
+                format(component.weight, ".12g"),
                 "Yes" if component.enabled else "No",
-                "yes" if component.name in registered else "no",
+                _registered_text(component.name, registered, self.discovery_failed),
             )
             for column, text in enumerate(configured_values):
                 item = QTableWidgetItem(text)
@@ -208,15 +218,24 @@ class RewardsPage(PageScaffold):
         self.configured_table.setFixedHeight(min(38 + max(1, len(components)) * 30 + 4, 240))
         self.configured_empty_label.setVisible(not components)
         if not components:
-            self.configured_empty_label.setText(
-                "This experiment configures no reward components. Training refuses to start until at least one "
-                "component is configured and registered."
-            )
+            if self.config_error is not None:
+                self.configured_empty_label.setText(
+                    "The configuration file could not be read, so the configured components are unknown. "
+                    "The parse error is shown above."
+                )
+            else:
+                self.configured_empty_label.setText(
+                    "This experiment configures no reward components. Training refuses to start until at "
+                    "least one component is configured and registered."
+                )
 
         self._update_warning(reward_config, registered)
 
     def _update_warning(self, reward_config: RewardConfig | None, registered: set[str]) -> None:
         messages: list[str] = []
+        if self.discovery_failed:
+            # A registry that could not be read says nothing about what is configured.
+            reward_config = None
         if reward_config is not None and reward_config.components:
             missing = [
                 component.name for component in reward_config.components if component.name not in registered
@@ -233,3 +252,10 @@ class RewardsPage(PageScaffold):
                 )
         self.warning_label.setText("\n".join(messages))
         self.warning_label.setVisible(bool(messages))
+
+
+def _registered_text(name: str, registered: set[str], discovery_failed: bool) -> str:
+    """Whether the registry resolves a component, or that discovery never got that far."""
+    if discovery_failed:
+        return "unknown (discovery failed)"
+    return "yes" if name in registered else "no"

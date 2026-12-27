@@ -111,9 +111,9 @@ class EvaluationPage(PageScaffold):
             return
         self.view = self.service.load(entry.name)
         self.path_label.setText(str(entry.root / "metrics" / "evaluation_metrics.csv"))
-        if self.view.error is not None:
+        if self.view.evaluation_error is not None:
             self.set_status("Metric log error", "danger")
-            self.show_error(self.view.error)
+            self.show_error(self.view.evaluation_error)
         elif not self.view.evaluation.names():
             self.set_status("No evaluation metrics", "warning")
         else:
@@ -152,4 +152,9 @@ class EvaluationPage(PageScaffold):
 
 
 def _value(value: float | None) -> str:
-    return "Unavailable" if value is None else f"{value:,.4f}"
+    """A number a reader can act on: fixed decimals for ordinary values, exponent for tiny ones."""
+    if value is None:
+        return "Unavailable"
+    if value != 0 and abs(value) < 0.001:
+        return f"{value:.3e}"
+    return f"{value:,.4f}"

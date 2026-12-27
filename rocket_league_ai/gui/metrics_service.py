@@ -21,10 +21,19 @@ class MetricsView:
     training: MetricsLog = field(default_factory=lambda: MetricsLog(TRAINING))
     evaluation: MetricsLog = field(default_factory=lambda: MetricsLog(EVALUATION))
     files: tuple[Path, ...] = ()
-    error: str | None = None
+    training_error: str | None = None
+    evaluation_error: str | None = None
 
     def log(self, kind: str) -> MetricsLog:
         return self.training if kind == TRAINING else self.evaluation
+
+    def error(self, kind: str) -> str | None:
+        return self.training_error if kind == TRAINING else self.evaluation_error
+
+    @property
+    def first_error(self) -> str | None:
+        """The first problem found, for a page that reports one banner at a time."""
+        return self.training_error or self.evaluation_error
 
     @property
     def has_data(self) -> bool:
@@ -38,19 +47,25 @@ class MetricsService:
         self.root = Path(root)
 
     def load(self, experiment: str) -> MetricsView:
+        """Read both logs. A broken training log never hides a good evaluation log."""
         directory = self.root / experiment / "metrics"
         training = MetricsLog(TRAINING)
         evaluation = MetricsLog(EVALUATION)
         files: list[Path] = []
+        errors: dict[str, str | None] = {TRAINING: None, EVALUATION: None}
         for kind, log in ((TRAINING, training), (EVALUATION, evaluation)):
             path = directory / f"{kind}_metrics.csv"
             if not path.is_file():
                 continue
             files.append(path)
-            error = _read_into(log, path)
-            if error is not None:
-                return MetricsView(training=training, evaluation=evaluation, files=tuple(files), error=error)
-        return MetricsView(training=training, evaluation=evaluation, files=tuple(files))
+            errors[kind] = _read_into(log, path)
+        return MetricsView(
+            training=training,
+            evaluation=evaluation,
+            files=tuple(files),
+            training_error=errors[TRAINING],
+            evaluation_error=errors[EVALUATION],
+        )
 
 
 def _read_into(log: MetricsLog, path: Path) -> str | None:

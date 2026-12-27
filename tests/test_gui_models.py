@@ -97,6 +97,8 @@ def test_an_unimportable_module_is_a_discovery_error(qapp, experiments_root: Pat
     assert page.error_banner.isVisible()
     assert "cannot import broken.py" in page.error_banner.text()
     assert page.table.rowCount() == 0
+    assert "Discovery failed" in page.empty_label.text()
+    assert "empty registry is a valid state" not in page.empty_label.text()
     page.close()
 
 

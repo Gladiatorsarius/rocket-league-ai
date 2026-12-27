@@ -62,7 +62,10 @@ class TrainingPage(PageScaffold):
         self.refresh()
 
     def _build_live_card(self) -> QWidget:
-        frame, layout = card("Live state", "Reported by the connected training process. Nothing is estimated here.")
+        frame, layout = card(
+            "Live state",
+            "A snapshot from the last refresh: this card does not poll, so press Refresh for a newer one.",
+        )
         self.live_label = QLabel("")
         self.live_label.setObjectName("detailValue")
         self.live_label.setWordWrap(True)
@@ -144,10 +147,20 @@ class TrainingPage(PageScaffold):
         self._update_live()
 
     def _update_plan(self, entry: ExperimentEntry | None) -> None:
-        if entry is None or entry.config is None:
-            reason = "No experiment selected." if entry is None else "This experiment has no configuration file."
+        if entry is None:
             self.plan_grid.set_values(dict.fromkeys(self.plan_grid.values, "Unavailable"))
-            self.plan_badge.setText(reason)
+            self.plan_badge.setText("No experiment selected.")
+            return
+        if entry.error is not None:
+            self.plan_grid.set_values(dict.fromkeys(self.plan_grid.values, "Unavailable"))
+            self.plan_badge.setText(f"The configuration file could not be read: {entry.error}")
+            self.show_error(entry.error)
+            return
+        if entry.config is None:
+            self.plan_grid.set_values(dict.fromkeys(self.plan_grid.values, "Unavailable"))
+            self.plan_badge.setText(
+                f"{entry.config_path} does not exist yet, so there is no plan to show."
+            )
             return
         config = entry.config
         training = config.training
