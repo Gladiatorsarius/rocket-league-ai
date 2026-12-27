@@ -255,7 +255,7 @@ def build_snapshot(
         eta_seconds=eta,
         steps_per_second=store.steps_per_second,
         parallel_environments=config.training.parallel_envs,
-        average_training_reward=store.average_reward if store.average_reward is not None else 0.0,
+        average_training_reward=store.average_reward,
         reward_history=tuple(store.reward_history),
         latest_checkpoint=latest_checkpoint,  # type: ignore[arg-type]
         best_checkpoint=best_checkpoint,  # type: ignore[arg-type]

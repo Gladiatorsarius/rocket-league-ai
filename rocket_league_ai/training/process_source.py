@@ -165,20 +165,25 @@ class WorkerProcessSource:
             self._set_error(f"{error} ({message})")
 
     def _apply(self, update: StatsUpdate) -> None:
-        point = RewardPoint(iteration=update.chart.iteration, average_reward=update.chart.average_reward)
+        point = (
+            None
+            if update.chart is None
+            else RewardPoint(iteration=update.chart.iteration, average_reward=update.chart.average_reward)
+        )
         with self._lock:
             if self._closed:
                 return
             previous = self._update.stats.status if self._update is not None else None
             self._update = update
-            if not self._chart_history or update.chart.iteration < self._chart_history[-1].iteration:
-                # A restarted run counts from a lower iteration; start a new series.
-                self._chart_history.clear()
-                self._chart_history.append(point)
-            elif update.chart.iteration > self._chart_history[-1].iteration:
-                self._chart_history.append(point)
-            else:
-                self._chart_history[-1] = point
+            if point is not None:
+                if not self._chart_history or point.iteration < self._chart_history[-1].iteration:
+                    # A restarted run counts from a lower iteration; start a new series.
+                    self._chart_history.clear()
+                    self._chart_history.append(point)
+                elif point.iteration > self._chart_history[-1].iteration:
+                    self._chart_history.append(point)
+                else:
+                    self._chart_history[-1] = point
             status = update.stats.status
             if status is not previous:
                 if status is WorkerStatus.RUNNING:

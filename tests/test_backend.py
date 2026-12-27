@@ -210,3 +210,21 @@ def test_a_finished_round_completes_the_trainer_without_a_failure() -> None:
 
     assert trainer.state is TrainerState.COMPLETED
     assert trainer.detail == "every environment has closed"
+
+
+def test_a_learning_step_that_prints_keeps_the_protocol_stream_clean(capsys) -> None:
+    """A learn reports its metrics by printing them, and stdout carries protocol lines."""
+
+    class PrintingController(FakeController):
+        def process_timestep_data(self, timestep_data) -> None:
+            print("PPO Metrics/Average Reward: 0.5")
+            super().process_timestep_data(timestep_data)
+
+    envs, controller = FakeEnvs(), PrintingController()
+    backend = RLGymBackend(envs, controller)
+
+    backend.run_iteration()
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Average Reward" in captured.err

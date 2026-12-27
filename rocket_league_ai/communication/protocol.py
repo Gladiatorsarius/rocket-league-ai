@@ -47,14 +47,16 @@ class TrainingStats:
     elapsed_seconds: float
     eta_seconds: float | None
     steps_per_second: float
-    average_training_reward: float
+    #: Absent until the learner has measured one; never a stand-in zero.
+    average_training_reward: float | None
     parallel_environments: int
 
 
 @dataclass(frozen=True)
 class StatsUpdate:
     stats: TrainingStats
-    chart: ChartPoint
+    #: Absent until a reward has been measured: a point needs a real number.
+    chart: ChartPoint | None
 
 
 _STATS_KEYS = {
@@ -132,10 +134,14 @@ def encode_stats(update: StatsUpdate) -> str:
             "average_training_reward": update.stats.average_training_reward,
             "parallel_environments": update.stats.parallel_environments,
         },
-        "chart": {
-            "iteration": update.chart.iteration,
-            "average_reward": update.chart.average_reward,
-        },
+        "chart": (
+            None
+            if update.chart is None
+            else {
+                "iteration": update.chart.iteration,
+                "average_reward": update.chart.average_reward,
+            }
+        ),
     }
     return json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n"
 
@@ -168,7 +174,9 @@ def decode_stats(line: str) -> StatsUpdate:
     raw_chart = message.get("chart")
     if not isinstance(raw_stats, dict) or set(raw_stats) != _STATS_KEYS:
         raise ProtocolError("stats payload has missing or unexpected fields")
-    if not isinstance(raw_chart, dict) or set(raw_chart) != {"iteration", "average_reward"}:
+    if raw_chart is not None and (
+        not isinstance(raw_chart, dict) or set(raw_chart) != {"iteration", "average_reward"}
+    ):
         raise ProtocolError("chart payload has missing or unexpected fields")
 
     raw_status = raw_stats.get("status")
@@ -192,15 +200,21 @@ def decode_stats(line: str) -> StatsUpdate:
         steps_per_second=_require_number(
             raw_stats.get("steps_per_second"), "steps_per_second", non_negative=True
         ),
-        average_training_reward=_require_number(
-            raw_stats.get("average_training_reward"), "average_training_reward"
+        average_training_reward=(
+            None
+            if raw_stats.get("average_training_reward") is None
+            else _require_number(raw_stats.get("average_training_reward"), "average_training_reward")
         ),
         parallel_environments=_require_int(
             raw_stats.get("parallel_environments"), "parallel_environments"
         ),
     )
-    chart = ChartPoint(
-        iteration=_require_int(raw_chart.get("iteration"), "chart.iteration"),
-        average_reward=_require_number(raw_chart.get("average_reward"), "chart.average_reward"),
+    chart = (
+        None
+        if raw_chart is None
+        else ChartPoint(
+            iteration=_require_int(raw_chart.get("iteration"), "chart.iteration"),
+            average_reward=_require_number(raw_chart.get("average_reward"), "chart.average_reward"),
+        )
     )
     return StatsUpdate(stats=stats, chart=chart)

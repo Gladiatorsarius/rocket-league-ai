@@ -21,6 +21,8 @@ from collections.abc import Sequence
 from typing import Protocol, TextIO
 
 from rocket_league_ai.communication.messages import Message, MessageError, decode, encode
+from rocket_league_ai.communication.protocol import ProtocolError
+from rocket_league_ai.supervisor.worker_bridge import WorkerBridge
 
 
 class TransportError(RuntimeError):
@@ -171,6 +173,7 @@ class WorkerProcess:
 
     def __init__(self, transport: Transport, *, name: str = "trainer") -> None:
         self._transport = transport
+        self._bridge = WorkerBridge()
         self.name = name
         self._events: list[Message] = []
         self._exit_code: int | None = None
@@ -226,8 +229,8 @@ class WorkerProcess:
             if not line:
                 continue
             try:
-                self._events.append(decode(line))
-            except MessageError as exc:
+                self._events.extend(decode(event) for event in self._bridge.events(line))
+            except (MessageError, ProtocolError) as exc:
                 # A worker that breaks the protocol is reported, not trusted and
                 # not silently dropped.
                 self._events.append(
