@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import cast
 
 from PyQt6.QtCore import Qt, QTimer
@@ -22,7 +23,10 @@ from PyQt6.QtWidgets import (
 from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
+from rocket_league_ai.gui.pages.configuration import ConfigurationPage
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
+from rocket_league_ai.gui.pages.experiments import ExperimentsPage
+from rocket_league_ai.gui.services import ExperimentRepository
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
 from rocket_league_ai.training.process_source import WorkerProcessSource
@@ -46,11 +50,16 @@ PAGE_NAMES = (
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, data_source: DashboardDataSource | None = None) -> None:
+    def __init__(
+        self,
+        data_source: DashboardDataSource | None = None,
+        experiments_root: str | Path | None = None,
+    ) -> None:
         super().__init__()
         self.data_source: DashboardDataSource = (
             data_source if data_source is not None else WorkerProcessSource()
         )
+        self.experiments_root = Path(experiments_root) if experiments_root is not None else Path("experiments")
         self.last_refresh_error: Exception | None = None
         self.nav_buttons: dict[str, QPushButton] = {}
         self._poll_timer = QTimer(self)
@@ -80,10 +89,20 @@ class MainWindow(QMainWindow):
         self.dashboard.open_logs_requested.connect(lambda: self.show_page("Logs and Diagnostics"))
         self.pages_stack.addWidget(self.dashboard)
 
+        repository = ExperimentRepository(self.experiments_root)
+        self.configuration_page = ConfigurationPage(repository)
+        self.experiments_page = ExperimentsPage(repository)
+        implemented: dict[str, QWidget] = {
+            "Experiments": self.experiments_page,
+            "Configuration": self.configuration_page,
+        }
+
         self.placeholder_pages: dict[str, QWidget] = {}
         for name in PAGE_NAMES[1:]:
-            page = self._build_placeholder_page(name)
-            self.placeholder_pages[name] = page
+            page = implemented.get(name)
+            if page is None:
+                page = self._build_placeholder_page(name)
+                self.placeholder_pages[name] = page
             self.pages_stack.addWidget(page)
 
         root_layout.addWidget(self.pages_stack, 1)
@@ -131,7 +150,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
-        footer = QLabel("Milestone 2 · Dashboard\nGUI + simulated training worker process")
+        footer = QLabel("Milestone 3 · Dashboard, Configuration,\nExperiments")
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)
         layout.addWidget(footer)
@@ -147,8 +166,8 @@ class MainWindow(QMainWindow):
         title.setObjectName("pageTitle")
         badge = StatusBadge("Not implemented in this milestone", "warning")
         description = QLabel(
-            "Only the Dashboard is implemented in this milestone. "
-            "This page is reserved for a later phase and shows no fake functionality."
+            "This page is not implemented in this milestone. "
+            "It is reserved for a later phase and shows no fake functionality."
         )
         description.setObjectName("pageSubtitle")
         description.setWordWrap(True)
@@ -262,8 +281,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="show the static fake demo snapshot without starting a training worker",
     )
+    parser.add_argument(
+        "--experiments-root",
+        default="experiments",
+        help="directory the configuration, experiment and log pages read from",
+    )
     args = parser.parse_args(argv)
     app = create_app([sys.argv[0]])
-    window = MainWindow(data_source=FakeDashboardSource() if args.demo else None)
+    window = MainWindow(
+        data_source=FakeDashboardSource() if args.demo else None,
+        experiments_root=args.experiments_root,
+    )
     window.show()
     return app.exec()

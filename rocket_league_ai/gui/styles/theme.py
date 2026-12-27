@@ -377,6 +377,24 @@ QHeaderView::section {
 QTableWidget::item {
     padding: 5px 7px;
 }
+QComboBox {
+    background-color: $button_bg;
+    color: $button_text;
+    border: 1px solid $button_border;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+QComboBox:hover {
+    border-color: $button_hover_border;
+}
+QComboBox QAbstractItemView {
+    background-color: $table_bg;
+    color: $table_text;
+    border: 1px solid $card_border;
+    selection-background-color: $table_selection_bg;
+    selection-color: $table_selection_text;
+}
 QToolTip {
     background-color: $tooltip_bg;
     color: $tooltip_text;

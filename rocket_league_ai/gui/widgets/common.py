@@ -301,3 +301,43 @@ class TrendChart(QWidget):
             self._hover_index = None
             QToolTip.hideText()
             self.update()
+
+
+def card(
+    title: str, subtitle: str = "", chip: QLabel | None = None
+) -> tuple[QFrame, QVBoxLayout]:
+    """A titled panel, the container every page builds its content from."""
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(10)
+
+    title_row = QHBoxLayout()
+    title_row.setSpacing(8)
+    title_label = QLabel(title)
+    title_label.setObjectName("sectionTitle")
+    title_row.addWidget(title_label)
+    if chip is not None:
+        title_row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+    title_row.addStretch(1)
+    layout.addLayout(title_row)
+    if subtitle:
+        subtitle_label = QLabel(subtitle)
+        subtitle_label.setObjectName("sectionSubtitle")
+        subtitle_label.setWordWrap(True)
+        layout.addWidget(subtitle_label)
+    return frame, layout
+
+
+def eyebrow(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("sectionEyebrow")
+    return label
+
+
+def divider() -> QFrame:
+    line = QFrame()
+    line.setObjectName("divider")
+    line.setFixedHeight(1)
+    return line
