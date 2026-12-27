@@ -78,3 +78,14 @@ def effective_overrides(config_overrides: dict[str, Any] | None = None) -> dict[
 def parameter_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
     """Report a parameter name the learner does not know, by name."""
     return PPOConfig(overrides=effective_overrides(config_overrides)).issues(known_parameter_names())
+
+
+def learner_parameters(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The parameter values to build the learner with.
+
+    This is the one call a learner builder needs: the file's values with the
+    experiment's applied over them, and nothing else in the app holds a second
+    copy. `ExperimentConfig.issues()` reports a name in this dict that the
+    learner would not accept, so the builder never has to guess.
+    """
+    return effective_overrides(config_overrides)

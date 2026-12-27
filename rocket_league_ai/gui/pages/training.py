@@ -21,6 +21,16 @@ from rocket_league_ai.gui.widgets.common import DetailGrid, card
 _PROTOCOL_COLUMNS = ("Command", "Payload", "State")
 
 
+def _ppo_values_in_effect(config_overrides: dict) -> str:
+    """The values the learner will actually use: the file's, plus the config's."""
+    from rocket_league_ai.training.ppo import effective_overrides
+
+    values = effective_overrides(config_overrides)
+    if not values:
+        return "the learner's own defaults"
+    return ", ".join(f"{key}={value}" for key, value in sorted(values.items()))
+
+
 class TrainingPage(PageScaffold):
     def __init__(
         self,
@@ -170,11 +180,7 @@ class TrainingPage(PageScaffold):
                 "environments": f"{training.parallel_envs:,}",
                 "device": training.device,
                 "seed": "not set" if training.seed is None else str(training.seed),
-                "ppo": (
-                    ", ".join(f"{key}={value}" for key, value in sorted(training.ppo.overrides.items()))
-                    if training.ppo.overrides
-                    else "none"
-                ),
+                "ppo": _ppo_values_in_effect(training.ppo.overrides),
                 "tick_skip": str(config.environment.tick_skip),
                 "team_size": str(config.environment.team_size),
                 "episodes": str(config.evaluation.episodes),

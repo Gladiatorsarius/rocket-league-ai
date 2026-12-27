@@ -45,6 +45,39 @@ The state is RocketSim's game state: `state.cars` maps each agent to a car with
 `physics.position`, `physics.linear_velocity` and `boost_amount`, and
 `state.ball` is the ball. `shared_info` carries what the environment shares with
 every step.
+
+A component that pays a fixed amount every step, which is a placeholder to prove
+the wiring rather than a reward worth training on. Uncomment it and it is found:
+
+    class EveryStep:
+        name = "every_step"
+        category = "placeholder"
+
+        def __init__(self, weight: float = 1.0, amount: float = 0.1) -> None:
+            self.weight = weight
+            self.amount = amount
+
+        def __call__(self, state, shared_info) -> float:
+            return self.weight * self.amount
+
+A component that keeps a count across a game and pays per event, which is the
+shape most real components take. The weight multiplies what you return, so the
+return line is where it belongs:
+
+    class BallTouch:
+        name = "ball_touch"
+        category = "ball"
+
+        def __init__(self, weight: float = 1.0, per_touch: float = 1.0) -> None:
+            self.weight = weight
+            self.per_touch = per_touch
+            self._touches = 0
+
+        def reset(self, agents, initial_state, shared_info) -> None:
+            self._touches = 0
+
+        def __call__(self, state, shared_info) -> float:
+            return self.weight * self._touches * self.per_touch
 """
 
 from __future__ import annotations

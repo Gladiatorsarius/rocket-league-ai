@@ -122,3 +122,31 @@ def test_a_ppo_value_written_in_the_file_reaches_the_learner_and_a_typo_is_refus
     finally:
         ppo.PPO_PARAMETERS.clear()
         ppo.PPO_PARAMETERS.update(original)
+
+
+def test_a_typo_in_a_ppo_key_is_reported_where_a_config_is_checked() -> None:
+    """The guard runs from ExperimentConfig.issues(), which every page already calls."""
+    from rocket_league_ai.config.models import ExperimentConfig, PPOConfig, TrainingConfig
+    from rocket_league_ai.training import ppo
+
+    original = dict(ppo.PPO_PARAMETERS)
+    try:
+        config = ExperimentConfig(
+            name="baseline", training=TrainingConfig(ppo=PPOConfig(overrides={"clip_rnage": 0.2}))
+        )
+        assert any("clip_rnage" in problem for problem in config.issues())
+    finally:
+        ppo.PPO_PARAMETERS.clear()
+        ppo.PPO_PARAMETERS.update(original)
+
+
+def test_the_effective_values_are_what_a_learner_builder_is_handed() -> None:
+    from rocket_league_ai.training import ppo
+
+    original = dict(ppo.PPO_PARAMETERS)
+    try:
+        ppo.PPO_PARAMETERS["n_epochs"] = 10
+        assert ppo.learner_parameters({"clip_range": 0.2}) == {"n_epochs": 10, "clip_range": 0.2}
+    finally:
+        ppo.PPO_PARAMETERS.clear()
+        ppo.PPO_PARAMETERS.update(original)

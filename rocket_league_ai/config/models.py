@@ -248,6 +248,14 @@ class ExperimentConfig:
         problems.extend(self.evaluation.issues())
         problems.extend(self.observer.issues())
         problems.extend(self.rlbot.issues())
+        # The learner's own field names are read from the installed learner, so a
+        # misspelled PPO key is reported wherever a config is checked, not only
+        # where someone remembered to ask.
+        from rocket_league_ai.training.ppo import effective_overrides, known_parameter_names
+
+        problems.extend(
+            PPOConfig(overrides=effective_overrides(self.training.ppo.overrides)).issues(known_parameter_names())
+        )
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:

@@ -57,7 +57,7 @@ def test_the_plan_comes_from_the_configuration_file(qapp, experiments_root: Path
                 parallel_envs=4,
                 device="cuda",
                 seed=7,
-                ppo=PPOConfig(overrides={"learning_rate": 0.0003}),
+                ppo=PPOConfig(overrides={"clip_range": 0.2}),  # a name the learner accepts
             ),
             evaluation=EvaluationConfig(episodes=12),
         ),
@@ -71,7 +71,7 @@ def test_the_plan_comes_from_the_configuration_file(qapp, experiments_root: Path
     assert values["environments"] == "4"
     assert values["device"] == "cuda"
     assert values["seed"] == "7"
-    assert values["ppo"] == "learning_rate=0.0003"
+    assert values["ppo"] == "clip_range=0.2"
     assert values["episodes"] == "12"
     assert "no problems" in page.plan_badge.text()
     page.close()
