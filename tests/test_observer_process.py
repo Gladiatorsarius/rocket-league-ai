@@ -170,10 +170,10 @@ def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
         send(process, encode_command(SetObserverSpeed(playback_speed=2.0)))
         faster = wait_for_state(feed, "running")
         assert faster["payload"]["playback_speed"] == pytest.approx(2.0)
-        # One physics tick per step with the plain lookup table, so 2x is 240.
-        assert faster["payload"]["target_steps_per_second"] == pytest.approx(240.0, rel=1e-3)
+        # The action parser holds each action for tick_skip ticks, so the step
+        # count follows the measured ticks per step: 2x is still 240 ticks a second.
         assert faster["payload"]["target_steps_per_second"] == pytest.approx(
-            2 * TICKS_PER_SECOND, rel=1e-3
+            2 * TICKS_PER_SECOND / real_snapshot.config.environment.tick_skip, rel=1e-3
         )
 
         send(process, encode_command(StopObserver()))
