@@ -35,11 +35,22 @@ WORKER_STOP = json.dumps({"v": 1, "type": "command", "command": "stop"}) + "\n"
 
 
 class LineFeed:
-    """Lines from a subprocess, with a timeout instead of a hang."""
+    """Lines from a subprocess, with a timeout instead of a hang.
 
-    def __init__(self, stream) -> None:
+    A child that dies, or says nothing, must fail the test with what it printed
+    rather than wait forever: the feed knows the process it belongs to.
+    """
+
+    def __init__(self, stream, process=None, errors: list[str] | None = None) -> None:
         self.queue: queue.Queue[str | None] = queue.Queue()
+        self.process = process
+        self.errors = errors if errors is not None else list(getattr(process, "errors", []))
         threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
+
+    def _why(self) -> str:
+        code = None if self.process is None else self.process.poll()
+        tail = "".join(self.errors[-20:]).strip() or "(nothing on stderr)"
+        return f"child exit code: {code}; stderr tail:\n{tail}"
 
     def _pump(self, stream) -> None:
         try:
@@ -48,35 +59,38 @@ class LineFeed:
         finally:
             self.queue.put(None)
 
-    def next_json(self, timeout: float = 60.0) -> dict:
+    def next_json(self, timeout: float = 30.0) -> dict:
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise AssertionError("no message arrived in time")
+                raise AssertionError(f"no message arrived in time; {self._why()}")
             line = self.queue.get(timeout=remaining)
             if line is None:
-                raise AssertionError("the process closed its output")
+                raise AssertionError(f"the process closed its output; {self._why()}")
             if line:
                 return json.loads(line)
 
 
-def drain_stderr(process: subprocess.Popen) -> None:
+def drain_stderr(process: subprocess.Popen) -> list[str]:
     """Keep a child's stderr from filling its pipe and blocking the child.
 
     The observer and the worker both send their own progress to stderr. A pipe
     nobody reads fills up, and then the child blocks writing instead of working.
     """
 
+    errors: list[str] = []
+
     def _pump(stream) -> None:
         try:
-            for _ in stream:
-                pass
+            for line in stream:
+                errors.append(line)
         except Exception:
             pass
 
     if process.stderr is not None:
         threading.Thread(target=_pump, args=(process.stderr,), daemon=True).start()
+    return errors
 
 
 def start_worker() -> subprocess.Popen:
@@ -91,7 +105,7 @@ def start_worker() -> subprocess.Popen:
         bufsize=1,
     )
     assert process.stdin is not None and process.stdout is not None
-    drain_stderr(process)
+    process.errors = drain_stderr(process)  # type: ignore[attr-defined]
     return process
 
 
@@ -115,7 +129,7 @@ def start_observer(experiment_root: Path, *extra: str) -> subprocess.Popen:
         bufsize=1,
     )
     assert process.stdin is not None and process.stdout is not None
-    drain_stderr(process)
+    process.errors = drain_stderr(process)  # type: ignore[attr-defined]
     return process
 
 
@@ -166,9 +180,9 @@ def real_snapshot(make_experiment):
 
 def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
     process = start_observer(real_snapshot.root)
-    feed = LineFeed(process.stdout)
+    feed = LineFeed(process.stdout, process)
     try:
-        idle = feed.next_json()
+        idle = feed.next_json(timeout=30)
         assert idle["payload"]["state"] == "idle"
 
         send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
@@ -206,9 +220,9 @@ def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
 
 def test_killing_the_observer_leaves_the_training_worker_untouched(real_snapshot):
     worker = start_worker()
-    worker_feed = LineFeed(worker.stdout)
+    worker_feed = LineFeed(worker.stdout, worker)
     observer = start_observer(real_snapshot.root)
-    observer_feed = LineFeed(observer.stdout)
+    observer_feed = LineFeed(observer.stdout, observer)
     try:
         send(worker, WORKER_START)
         wait_for_worker_state(worker_feed, "running")
@@ -240,9 +254,9 @@ def test_a_missing_viewer_is_reported_and_the_process_stays_usable(make_experime
     # No rendering, no RLViser, and nothing published that the observer can use:
     # the point here is that the process reports and keeps serving commands.
     process = start_observer(experiment.root, "--checkpoint", "ckpt-missing")
-    feed = LineFeed(process.stdout)
+    feed = LineFeed(process.stdout, process)
     try:
-        feed.next_json()
+        feed.next_json(timeout=30)
         send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
         failed = wait_for_state(feed, "failed")
         assert "ckpt-missing" in failed["payload"]["detail"]

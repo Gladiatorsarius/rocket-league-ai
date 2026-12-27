@@ -19,7 +19,13 @@ from collections.abc import Callable, Sequence
 from types import FrameType
 
 from rocket_league_ai.communication.messages import Message
-from rocket_league_ai.supervisor.process import ProcessTransport, TransportError, WorkerProcess
+from rocket_league_ai.supervisor.process import (
+    Dialect,
+    ProcessTransport,
+    TransportError,
+    WorkerProcess,
+)
+from rocket_league_ai.supervisor.worker_bridge import UnsupportedCommand
 
 
 class Supervisor:
@@ -37,7 +43,7 @@ class Supervisor:
         command: Sequence[str],
         *,
         cwd: str | None = None,
-        dialect: str = "supervisor",
+        dialect: Dialect = "supervisor",
     ) -> WorkerProcess:
         """Start a worker process under this supervisor."""
         if self._stopping:
@@ -101,7 +107,13 @@ class Supervisor:
         *,
         request_id: str | None = None,
     ) -> None:
-        self.worker(name).send(message_type, payload, request_id=request_id)
+        worker = self.worker(name)
+        try:
+            worker.send(message_type, payload, request_id=request_id)
+        except UnsupportedCommand as exc:
+            # A worker that cannot be asked this says so, instead of the caller
+            # crashing or the command disappearing.
+            worker.record_error(str(exc))
 
     def poll(self) -> list[Message]:
         """Everything every worker has said since the last poll."""
