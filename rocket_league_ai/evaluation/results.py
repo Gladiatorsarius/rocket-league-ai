@@ -182,6 +182,11 @@ class EvaluationResult:
         )
 
 
+#: The file that names the result a person marked as the best one. It is not a
+#: result itself, so it carries no .json suffix and is never read as one.
+BEST_FILE = "BEST"
+
+
 class ResultStore:
     """The evaluations an experiment has recorded, one file each."""
 
@@ -217,6 +222,42 @@ class ResultStore:
 
     def for_checkpoint(self, checkpoint: str) -> tuple[EvaluationResult, ...]:
         return tuple(result for result in self.results() if result.checkpoint == checkpoint)
+
+    def entries(self) -> tuple[tuple[Path, EvaluationResult], ...]:
+        """Every recorded result with the file it lives in, newest first."""
+        found = [
+            (path, EvaluationResult.from_dict(json.loads(path.read_text(encoding="utf-8"))))
+            for path in self.paths()
+        ]
+        return tuple(sorted(found, key=lambda item: item[1].created_at, reverse=True))
+
+    def best(self) -> Path | None:
+        """The result marked as the best one, or None when nothing is marked."""
+        marker = self.directory / BEST_FILE
+        if not marker.is_file():
+            return None
+        name = marker.read_text(encoding="utf-8").strip()
+        if not name:
+            return None
+        path = self.directory / name
+        return path if path.is_file() else None
+
+    def mark_best(self, path: str | Path) -> Path:
+        """Mark one recorded result as the best. The choice is the person's, not a score."""
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            candidate = self.directory / candidate
+        if not candidate.is_file():
+            raise EvaluationError(f"{candidate} is not a recorded evaluation result")
+        self.directory.mkdir(parents=True, exist_ok=True)
+        (self.directory / BEST_FILE).write_text(candidate.name + "\n", encoding="utf-8")
+        return candidate
+
+    def clear_best(self) -> None:
+        """Forget the marked result. The results themselves stay."""
+        marker = self.directory / BEST_FILE
+        if marker.is_file():
+            marker.unlink()
 
 
 def _file_safe(name: str) -> str:

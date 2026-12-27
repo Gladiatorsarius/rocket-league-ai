@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from rocket_league_ai.evaluation.command import evaluation_command
-from rocket_league_ai.evaluation.results import EvaluationResult, ResultStore
+from rocket_league_ai.evaluation.results import EvaluationError, EvaluationResult, ResultStore
 
 
 class EvaluationServiceError(RuntimeError):
@@ -76,12 +76,30 @@ class EvaluationService:
 
     def results(self, experiment_root: str | Path) -> tuple[EvaluationResult, ...]:
         """Every stored result for one experiment, newest first."""
+        return tuple(result for _, result in self.entries(experiment_root))
+
+    def entries(self, experiment_root: str | Path) -> tuple[tuple[Path, EvaluationResult], ...]:
+        """Every stored result with the file it lives in, newest first."""
         store = ResultStore(Path(experiment_root) / "evaluations")
         try:
-            found = store.results()
+            return store.entries()
         except (OSError, ValueError):
             return ()
-        return tuple(sorted(found, key=lambda result: result.created_at, reverse=True))
+
+    def best(self, experiment_root: str | Path) -> Path | None:
+        """The result marked as the best one, if any."""
+        return ResultStore(Path(experiment_root) / "evaluations").best()
+
+    def mark_best(self, experiment_root: str | Path, path: str | Path) -> Path:
+        """Mark one recorded result as the best. The person chooses; nothing scores it."""
+        store = ResultStore(Path(experiment_root) / "evaluations")
+        try:
+            return store.mark_best(path)
+        except EvaluationError as exc:
+            raise EvaluationServiceError(str(exc)) from exc
+
+    def clear_best(self, experiment_root: str | Path) -> None:
+        ResultStore(Path(experiment_root) / "evaluations").clear_best()
 
     def start(
         self,
