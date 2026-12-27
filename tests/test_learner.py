@@ -213,8 +213,51 @@ def test_the_controller_config_carries_his_values() -> None:
         ppo.PPO_PARAMETERS.update(original)
 
 
-def test_the_buffer_and_metrics_logger_build() -> None:
+def test_the_buffer_and_metrics_logger_are_the_library_objects() -> None:
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
+    from rlgym_learn_algos.ppo.ppo_metrics_logger import PPOMetricsLogger
     from rocket_league_ai.training.learner import build_experience_buffer, build_metrics_logger
 
-    assert build_experience_buffer() is not None
-    assert build_metrics_logger() is not None
+    assert isinstance(build_experience_buffer(), ExperienceBuffer)
+    assert isinstance(build_metrics_logger(), PPOMetricsLogger)
+
+
+def test_the_controller_config_holds_the_library_models(tmp_path) -> None:
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBufferConfigModel
+    from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
+    from rocket_league_ai.training.learner import build_agent_controller_config
+
+    built = build_agent_controller_config(config_for(tmp_path))
+
+    assert isinstance(built, PPOAgentControllerConfigModel)
+    assert isinstance(built.experience_buffer_config, ExperienceBufferConfigModel)
+
+
+def test_the_seed_is_passed_only_when_the_experiment_sets_one() -> None:
+    from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
+    from rocket_league_ai.config.models import TrainingConfig
+    from rocket_league_ai.training.learner import build_agent_controller_config
+
+    unset = build_agent_controller_config(ExperimentConfig(name="no-seed"))
+    seeded = build_agent_controller_config(ExperimentConfig(name="seeded", training=TrainingConfig(seed=7)))
+
+    assert seeded.random_seed == 7
+    # No seed in the experiment: the library's own default stands, rather than a
+    # number this app chose on his behalf.
+    assert unset.random_seed == PPOAgentControllerConfigModel.model_fields["random_seed"].default
+
+
+def test_an_unknown_optimizer_group_is_reported_before_training_starts() -> None:
+    """The Configuration page asks this, so a typo shows up without a run."""
+    from rocket_league_ai.config.models import PPOConfig, TrainingConfig
+    from rocket_league_ai.training import ppo
+
+    typo = PPOConfig(
+        overrides={"optimizer_named_parameter_group_kwargs": {"actor": {"lr": 1e-4}, "value": {"lr": 1e-4}}}
+    )
+
+    assert any(
+        "unknown optimizer group 'value'" in problem
+        for problem in ExperimentConfig(name="typo", training=TrainingConfig(ppo=typo)).issues()
+    )
+    assert ppo.parameter_problems({"optimizer_named_parameter_group_kwargs": {"actor": {}, "critic": {}}}) == []

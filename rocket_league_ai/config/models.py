@@ -256,6 +256,7 @@ class ExperimentConfig:
         from rocket_league_ai.training.ppo import (
             effective_overrides,
             known_parameter_names_or_none,
+            optimizer_group_problems,
             trajectory_parameter_problems,
         )
 
@@ -265,6 +266,7 @@ class ExperimentConfig:
             )
         )
         problems.extend(trajectory_parameter_problems(self.training.trajectory))
+        problems.extend(optimizer_group_problems(self.training.ppo.overrides))
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:

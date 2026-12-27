@@ -141,8 +141,30 @@ def effective_overrides(config_overrides: dict[str, Any] | None = None) -> dict[
 
 
 def parameter_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
-    """Report a parameter name the learner does not know, by name."""
-    return PPOConfig(overrides=effective_overrides(config_overrides)).issues(known_parameter_names())
+    """Report a parameter name the learner does not know, by name.
+
+    Also reports an optimizer group the learner has no component for, since that
+    is a value it would otherwise accept and never use.
+    """
+    overrides = effective_overrides(config_overrides)
+    problems = PPOConfig(overrides=overrides).issues(known_parameter_names())
+    problems.extend(optimizer_group_problems(overrides))
+    return problems
+
+
+def optimizer_group_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
+    """Report an optimizer group the learner has no component for, by name.
+
+    The optimizers factory refuses one when training starts, which is late: the
+    Configuration page asks this while the experiment is still a file.
+    """
+    groups = effective_overrides(config_overrides).get("optimizer_named_parameter_group_kwargs") or {}
+    if not isinstance(groups, dict):
+        return []
+    return [
+        f"unknown optimizer group {name!r}; this learner has an actor and a critic"
+        for name in sorted(set(groups) - {"actor", "critic"})
+    ]
 
 
 def trajectory_processor_overrides(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
