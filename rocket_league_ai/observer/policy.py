@@ -9,15 +9,29 @@ uses without committing one.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Protocol
 
 from rocket_league_ai.ai.registry import DiscoveryError, build_network, discover_networks
 from rocket_league_ai.config.models import ExperimentConfig
-from rocket_league_ai.environment.factory import EnvironmentSpaces
 from rocket_league_ai.observer.snapshot import CheckpointMetadata, load_snapshot
 
 #: Keys a snapshot may wrap the actor's state dict in.
 ACTOR_STATE_KEYS = ("actor", "policy")
+
+
+class Spaces(Protocol):
+    """The dimensions a network has to match, as the environment reports them."""
+
+    @property
+    def obs_dim(self) -> int: ...
+
+    @property
+    def action_dim(self) -> int: ...
+
+    @property
+    def action_space_type(self) -> str: ...
+
+    def describe(self) -> str: ...
 
 
 class SnapshotError(RuntimeError):
@@ -68,7 +82,7 @@ class SnapshotPolicy:
         cls,
         config: ExperimentConfig,
         metadata: CheckpointMetadata,
-        spaces: EnvironmentSpaces,
+        spaces: Spaces,
     ) -> SnapshotPolicy:
         """Build the configured actor and load the checkpoint's weights into it."""
         if metadata.obs_dim is not None and metadata.obs_dim != spaces.obs_dim:

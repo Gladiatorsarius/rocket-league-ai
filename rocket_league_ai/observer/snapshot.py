@@ -58,6 +58,8 @@ class CheckpointMetadata:
     config_digest: str
     library_versions: dict[str, str]
     directory: Path
+    #: The actor the checkpoint was trained with, when it records one.
+    actor: str | None = None
     #: The dimensions recorded with the checkpoint, when it records them.
     obs_dim: int | None = None
     action_dim: int | None = None
@@ -129,7 +131,7 @@ def _as_text(value: Any, field: str, path: Path) -> str:
 
 def _read_architecture(
     value: Any, path: Path
-) -> tuple[str, int | None, int | None, str | None]:
+) -> tuple[str, str | None, int | None, int | None, str | None]:
     """The architecture as a description plus the dimensions it records.
 
     The contract publishes ``architecture`` as an object naming the actor, the
@@ -137,7 +139,7 @@ def _read_architecture(
     is accepted too, because it still describes the same checkpoint honestly.
     """
     if isinstance(value, str):
-        return _as_text(value, "architecture", path), None, None, None
+        return _as_text(value, "architecture", path), None, None, None, None
     if not isinstance(value, dict):
         raise CheckpointError(f"{path}: architecture must be a description or an object")
     actor = value.get("actor")
@@ -160,7 +162,7 @@ def _read_architecture(
         parts.append(f"obs {obs_dim}, action {action_dim}")
     if action_space:
         parts.append(action_space)
-    return ", ".join(parts), obs_dim, action_dim, action_space
+    return ", ".join(parts), actor, obs_dim, action_dim, action_space
 
 
 def read_metadata(directory: str | Path, *, experiment: str | None = None) -> CheckpointMetadata:
@@ -200,7 +202,7 @@ def read_metadata(directory: str | Path, *, experiment: str | None = None) -> Ch
     environment_steps = _as_count(
         _require_field(data, "environment_steps", metadata_path), "environment_steps", metadata_path
     )
-    architecture, obs_dim, action_dim, action_space = _read_architecture(
+    architecture, actor, obs_dim, action_dim, action_space = _read_architecture(
         _require_field(data, "architecture", metadata_path), metadata_path
     )
     created_raw = _as_text(_require_field(data, "created_at", metadata_path), "created_at", metadata_path)
@@ -236,6 +238,7 @@ def read_metadata(directory: str | Path, *, experiment: str | None = None) -> Ch
         config_digest=config_digest,
         library_versions=dict(library_versions),
         directory=path,
+        actor=actor,
         obs_dim=obs_dim,
         action_dim=action_dim,
         action_space=action_space,
@@ -263,13 +266,15 @@ def resolve_checkpoint(
         published = list_published(directory)
         if published:
             raise CheckpointError(
-                f"{directory} holds published checkpoints ({', '.join(published)}) but no {LATEST_FILE} file, "
-                "so the newest one cannot be chosen; name the checkpoint explicitly"
+                f"{directory} holds published checkpoints ({', '.join(published)}) but has no {LATEST_FILE} "
+                "file, so the newest one cannot be chosen; name the checkpoint explicitly"
             )
         raise CheckpointError(
-            f"no checkpoint has been published in {directory} yet; "
-            "the observer can only watch a snapshot that training has published"
+            f"{directory} has no {LATEST_FILE} file: no checkpoint has been published yet, so there is "
+            "nothing to watch"
         )
+    if latest.startswith(TEMP_PREFIX):
+        raise CheckpointError(f"{LATEST_FILE} points at the unpublished {latest!r}")
     if not _is_plain_name(latest):
         raise CheckpointError(f"{LATEST_FILE} holds {latest!r}, which is not a checkpoint directory name")
     target = directory / latest
