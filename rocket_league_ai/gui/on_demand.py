@@ -8,8 +8,8 @@ honest to show instead of a blank or a stand-in.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -42,7 +42,6 @@ class OnDemandTrainingSource:
         self._experiment_name = experiment_name
         self._target_iterations = target_iterations
         self._source: Any = None
-        self._started = False
 
     @property
     def running(self) -> bool:
@@ -58,9 +57,17 @@ class OnDemandTrainingSource:
         """Start the run on Start; pass every other command to the run itself."""
         value = getattr(command, "value", command)
         if value == "start" and self._source is None:
-            self._source = self._factory()
-            self._started = True
-            self._source.send_command(command)
+            source = self._factory()
+            try:
+                source.send_command(command)
+            except Exception:
+                # A start that failed must not leave a half-built run behind: drop it,
+                # so the next Start builds a fresh one instead of talking to a dead
+                # process and leaving the control disabled.
+                with contextlib.suppress(Exception):
+                    source.close()
+                raise
+            self._source = source
             return
         if self._source is None:
             raise RuntimeError("training has not been started yet")
@@ -116,12 +123,3 @@ class OnDemandTrainingSource:
             latest_log_path="",
             unimplemented_sections=("checkpoints", "evaluations", "networks", "rewards", "resources"),
         )
-
-
-def with_experiment(snapshot: DashboardSnapshot, name: str, target: int) -> DashboardSnapshot:
-    """Put an experiment's name and target on a snapshot that came from a worker."""
-    return replace(
-        snapshot,
-        experiment_name=name or snapshot.experiment_name,
-        target_iterations=target or snapshot.target_iterations,
-    )

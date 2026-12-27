@@ -709,3 +709,81 @@ def test_the_start_control_starts_the_selected_experiment(qapp, tmp_path, monkey
     assert str(started["config"]).endswith("demo/config.json")
     assert started["kwargs"]["experiment_name"] == "demo"
     window.close()
+
+
+def test_a_failed_start_leaves_no_half_built_run_behind(qapp, tmp_path, monkeypatch) -> None:
+    """After a Start that failed, the next refresh re-enables the control and clears the banner."""
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+    from rocket_league_ai.gui.services import ServiceError
+
+    attempts: list[str] = []
+
+    def failing_for_real_run(config_path, **kwargs):
+        attempts.append(str(config_path))
+        raise ServiceError("the machine has no CUDA driver")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run",
+        staticmethod(failing_for_real_run),
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+
+    window = MainWindow(experiments_root=experiments)
+    window.show()
+    qapp.processEvents()
+    window.training_page.selector.combo.setCurrentText("demo")
+    qapp.processEvents()
+
+    window._on_command_requested("start")
+    qapp.processEvents()
+    assert len(attempts) == 1
+    assert window.data_source.running is False
+    assert window.dashboard.error_banner.isVisible()
+
+    window.refresh_dashboard()
+    qapp.processEvents()
+    assert window.dashboard.action_start.isEnabled()
+    assert not window.dashboard.error_banner.isVisible()
+
+    window._on_command_requested("start")
+    qapp.processEvents()
+    assert len(attempts) == 2
+    window.close()
+
+
+def test_a_run_that_fails_while_starting_is_dropped(qapp) -> None:
+    from rocket_league_ai.gui.on_demand import OnDemandTrainingSource
+
+    class BrokenRun:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def send_command(self, command) -> None:
+            raise RuntimeError("the worker exited before it said hello")
+
+        def snapshot(self):
+            raise AssertionError("a dropped run is never asked for a snapshot")
+
+        def close(self) -> None:
+            self.closed = True
+
+    built: list[BrokenRun] = []
+
+    def factory() -> BrokenRun:
+        run = BrokenRun()
+        built.append(run)
+        return run
+
+    source = OnDemandTrainingSource(factory, experiment_name="demo")
+    with pytest.raises(RuntimeError, match="exited before it said hello"):
+        source.send_command("start")
+
+    assert built[0].closed is True
+    assert source.running is False
+    with pytest.raises(RuntimeError, match="exited before it said hello"):
+        source.send_command("start")
+    assert len(built) == 2

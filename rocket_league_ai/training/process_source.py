@@ -9,6 +9,7 @@ import time
 from collections import deque
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from rocket_league_ai.communication.protocol import (
     Command,
@@ -40,6 +41,11 @@ _STATUS_MAP = {
 _UNIMPLEMENTED_SECTIONS = ("checkpoints", "evaluations", "networks", "rewards", "resources")
 
 
+def _looks_like_json(line: str) -> bool:
+    """True when a line claims to be a protocol message."""
+    return line.startswith("{")
+
+
 class WorkerProcessSource:
     """Dashboard source backed by a separate simulated training worker process."""
 
@@ -62,6 +68,7 @@ class WorkerProcessSource:
         ready_timeout: float | None = None,
         experiment_name: str = "",
         target_iterations: int = 0,
+        process_factory: Any = None,
     ) -> None:
         self._lock = threading.Lock()
         self._closed = False
@@ -83,7 +90,7 @@ class WorkerProcessSource:
             "rocket_league_ai.training.worker",
             *list(worker_arguments or ()),
         ]
-        self._process = subprocess.Popen(
+        self._process = (process_factory or subprocess.Popen)(
             command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -144,6 +151,18 @@ class WorkerProcessSource:
             DashboardEvent(timestamp=datetime.now(), severity=severity, source=source, message=message)
         )
 
+    def _record_warning(self, message: str) -> None:
+        """Note a line that is not a protocol message without stopping the run."""
+        with self._lock:
+            self._events.append(
+                DashboardEvent(
+                    timestamp=datetime.now(),
+                    severity=Severity.WARNING,
+                    source="Training worker",
+                    message=message,
+                )
+            )
+
     def _set_error(self, message: str) -> None:
         with self._lock:
             if self._error is None:
@@ -168,6 +187,11 @@ class WorkerProcessSource:
                         "Training worker protocol error: message exceeded "
                         f"{self.max_line_characters} characters"
                     )
+                    continue
+                if not _looks_like_json(line):
+                    # Something the library printed on the protocol stream. It is
+                    # reported and skipped; the run itself may be fine.
+                    self._record_warning(f"Training worker wrote a line that is not a message: {line[:200]}")
                     continue
                 try:
                     update = decode_stats(line)
