@@ -11,6 +11,7 @@ from rocket_league_ai.dashboard.models import (
     ProcessInfo,
     ProcessState,
     ResourceUsage,
+    RewardComponent,
     Severity,
     TrainingStatus,
 )
@@ -191,7 +192,7 @@ def test_dashboard_renders_complete_fake_data(qapp, make_window):
         "Value estimate (1)",
         "Compatible",
         "Active configuration: Soccar Baseline v2",
-        "Goal Reward contributes 62.5%",
+        "Goal Reward accounts for 62.5% of the signed total reward",
         "One component dominates the reward signal",
         "Checkpoint baseline-demo-iter-01250 evaluated: 65.6% win rate over 32 games.",
         "Checkpoint baseline-demo-iter-01250 saved and published.",
@@ -227,9 +228,9 @@ def test_dashboard_renders_complete_fake_data(qapp, make_window):
 
     assert dashboard.reward_table.rowCount() == 6
     cells = table_cells(dashboard.reward_table)
-    assert cells[0] == ["Goal Reward", "Offensive", "10", "Yes", "1.150", "62.5%"]
-    assert cells[1] == ["Ball Touch", "Ball interaction", "1", "Yes", "0.310", "16.8%"]
-    assert cells[4] == ["Aerial Touch", "Mechanics", "1", "Yes", "0.070", "3.8%"]
+    assert cells[0] == ["Goal Reward", "Offensive", "10", "Yes", "+1.150", "62.5%"]
+    assert cells[1] == ["Ball Touch", "Ball interaction", "1", "Yes", "+0.310", "16.8%"]
+    assert cells[4] == ["Aerial Touch", "Mechanics", "1", "Yes", "+0.070", "3.8%"]
     assert cells[5] == ["Boost Efficiency", "Movement", "0.5", "No", "—", "—"]
     assert dashboard.dominant_reward_warning.isVisible()
 
@@ -402,3 +403,117 @@ def test_dashboard_refresh_failure_is_surfaced(qapp, make_window):
     assert isinstance(window.last_refresh_error, RuntimeError)
     assert "Dashboard refresh failed: simulated source failure" in window.statusBar().currentMessage()
     assert window.isVisible()
+    dashboard = window.dashboard
+    assert {
+        "start": dashboard.action_start.isEnabled(),
+        "pause": dashboard.action_pause.isEnabled(),
+        "resume": dashboard.action_resume.isEnabled(),
+        "stop": dashboard.action_stop.isEnabled(),
+    } == {"start": False, "pause": False, "resume": False, "stop": False}
+
+
+def test_initial_source_failure_disables_controls_and_recovers(qapp, make_window):
+    class FlakySource:
+        def __init__(self, snapshot: DashboardSnapshot) -> None:
+            self._snapshot = snapshot
+            self.fail = True
+
+        def snapshot(self) -> DashboardSnapshot:
+            if self.fail:
+                raise RuntimeError("initial dashboard load failed")
+            return self._snapshot
+
+    source = FlakySource(build_fake_snapshot())
+    window = make_window(source)
+    dashboard = window.dashboard
+
+    assert isinstance(window.last_refresh_error, RuntimeError)
+    assert "Dashboard refresh failed: initial dashboard load failed" in window.statusBar().currentMessage()
+    assert {
+        "start": dashboard.action_start.isEnabled(),
+        "pause": dashboard.action_pause.isEnabled(),
+        "resume": dashboard.action_resume.isEnabled(),
+        "stop": dashboard.action_stop.isEnabled(),
+    } == {"start": False, "pause": False, "resume": False, "stop": False}
+    assert "No experiment loaded" in "\n".join(visible_label_texts(dashboard))
+
+    source.fail = False
+    dashboard.refresh_button.click()
+    qapp.processEvents()
+
+    assert window.last_refresh_error is None
+    assert window.statusBar().currentMessage() == "Dashboard updated · demo data (fake values)"
+    assert "baseline-demo" in "\n".join(visible_label_texts(dashboard))
+    assert {
+        "start": dashboard.action_start.isEnabled(),
+        "pause": dashboard.action_pause.isEnabled(),
+        "resume": dashboard.action_resume.isEnabled(),
+        "stop": dashboard.action_stop.isEnabled(),
+    } == {"start": False, "pause": True, "resume": False, "stop": True}
+
+
+def test_reward_share_handles_mixed_zero_and_penalty_only_components(qapp, make_window):
+    base = build_fake_snapshot()
+    mixed = replace(
+        base,
+        average_training_reward=0.5,
+        rewards=(
+            RewardComponent("Goal Reward", "Offensive", 10.0, True, 0.8, "Goal"),
+            RewardComponent("Own Goal Penalty", "Defensive", 1.0, True, -0.3, "Penalty"),
+            RewardComponent("Idle Penalty", "Movement", 0.5, True, 0.0, "Zero"),
+            RewardComponent("Disabled Reward", "Offensive", 5.0, False, -2.0, "Disabled"),
+        ),
+    )
+    window = make_window(FakeDashboardSource(mixed))
+    dashboard = window.dashboard
+
+    assert table_cells(dashboard.reward_table) == [
+        ["Goal Reward", "Offensive", "10", "Yes", "+0.800", "160.0%"],
+        ["Own Goal Penalty", "Defensive", "1", "Yes", "-0.300", "-60.0%"],
+        ["Idle Penalty", "Movement", "0.5", "Yes", "+0.000", "0.0%"],
+        ["Disabled Reward", "Offensive", "5", "No", "—", "—"],
+    ]
+    assert dashboard.dominant_reward_warning.isVisible()
+    assert "Goal Reward accounts for 160.0% of the signed total reward" in (
+        dashboard.dominant_reward_warning.text()
+    )
+    assert "across enabled components" in dashboard.dominant_reward_warning.text()
+
+    penalty_only = replace(
+        base,
+        average_training_reward=-1.0,
+        rewards=(
+            RewardComponent("Own Goal Penalty", "Defensive", 1.0, True, -0.9, "Penalty"),
+            RewardComponent("Boost Waste Penalty", "Movement", 0.5, True, -0.1, "Penalty"),
+            RewardComponent("Zero Penalty", "Team play", 0.2, True, 0.0, "Zero"),
+        ),
+    )
+    dashboard.update_snapshot(penalty_only)
+    qapp.processEvents()
+
+    assert table_cells(dashboard.reward_table) == [
+        ["Own Goal Penalty", "Defensive", "1", "Yes", "-0.900", "90.0%"],
+        ["Boost Waste Penalty", "Movement", "0.5", "Yes", "-0.100", "10.0%"],
+        ["Zero Penalty", "Team play", "0.2", "Yes", "+0.000", "0.0%"],
+    ]
+    assert dashboard.dominant_reward_warning.isVisible()
+    assert "Own Goal Penalty accounts for 90.0% of the signed total reward" in (
+        dashboard.dominant_reward_warning.text()
+    )
+
+    zero_total = replace(
+        base,
+        average_training_reward=0.0,
+        rewards=(
+            RewardComponent("Goal Reward", "Offensive", 10.0, True, 1.0, "Goal"),
+            RewardComponent("Own Goal Penalty", "Defensive", 1.0, True, -1.0, "Penalty"),
+        ),
+    )
+    dashboard.update_snapshot(zero_total)
+    qapp.processEvents()
+
+    assert table_cells(dashboard.reward_table) == [
+        ["Goal Reward", "Offensive", "10", "Yes", "+1.000", "n/a"],
+        ["Own Goal Penalty", "Defensive", "1", "Yes", "-1.000", "n/a"],
+    ]
+    assert not dashboard.dominant_reward_warning.isVisible()

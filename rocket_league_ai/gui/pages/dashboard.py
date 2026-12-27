@@ -274,6 +274,7 @@ class DashboardPage(QWidget):
             "stop": self.action_stop,
         }
         for command, button in self._action_buttons.items():
+            button.setEnabled(False)
             button.clicked.connect(lambda checked=False, cmd=command: self.command_requested.emit(cmd))
             layout.addWidget(button)
 
@@ -494,7 +495,8 @@ class DashboardPage(QWidget):
     def _build_rewards_card(self) -> QFrame:
         card, layout = _card(
             "Reward components",
-            "Discovered reward functions. Contribution is the weighted average per episode; share is relative to enabled components.",
+            "Discovered reward functions. Contribution is the signed weighted average per episode; "
+            "share is relative to the signed total of all enabled components.",
         )
         self.reward_config_label = QLabel("Active configuration: —")
         self.reward_config_label.setObjectName("detailValue")
@@ -739,19 +741,20 @@ class DashboardPage(QWidget):
             f"Active configuration: {snapshot.reward_configuration or 'Unavailable'}"
         )
         rewards = snapshot.rewards
-        enabled_components = [reward for reward in rewards if reward.enabled and reward.contribution > 0]
-        total_contribution = sum(reward.contribution for reward in enabled_components)
+        enabled_rewards = [reward for reward in rewards if reward.enabled]
+        total_contribution = sum(reward.contribution for reward in enabled_rewards)
 
         self.reward_table.setRowCount(len(rewards))
         self.reward_empty_label.setVisible(not rewards)
         for row, reward in enumerate(rewards):
             if reward.enabled:
-                contribution_text = f"{reward.contribution:.3f}" if total_contribution > 0 else "—"
-                share_text = (
-                    f"{reward.contribution / total_contribution * 100:.1f}%"
-                    if total_contribution > 0 and reward.contribution > 0
-                    else "—"
-                )
+                contribution_text = f"{reward.contribution:+.3f}"
+                if total_contribution == 0:
+                    share_text = "n/a"
+                elif reward.contribution == 0:
+                    share_text = "0.0%"
+                else:
+                    share_text = f"{reward.contribution / total_contribution * 100:.1f}%"
             else:
                 contribution_text = "—"
                 share_text = "—"
@@ -778,15 +781,25 @@ class DashboardPage(QWidget):
         table_height = 38 + max(1, len(rewards)) * row_height + 4
         self.reward_table.setFixedHeight(min(table_height, 340))
 
-        dominant = max(enabled_components, key=lambda reward: reward.contribution, default=None)
-        if (
-            dominant is not None
-            and total_contribution > 0
-            and dominant.contribution / total_contribution > DOMINANT_REWARD_SHARE
-        ):
-            share = dominant.contribution / total_contribution * 100
+        dominant = None
+        dominant_share = 0.0
+        if total_contribution > 0:
+            candidate = max(enabled_rewards, key=lambda reward: reward.contribution, default=None)
+            if candidate is not None:
+                dominant_share = candidate.contribution / total_contribution
+                if dominant_share > DOMINANT_REWARD_SHARE:
+                    dominant = candidate
+        elif total_contribution < 0:
+            candidate = min(enabled_rewards, key=lambda reward: reward.contribution, default=None)
+            if candidate is not None:
+                dominant_share = candidate.contribution / total_contribution
+                if dominant_share > DOMINANT_REWARD_SHARE:
+                    dominant = candidate
+
+        if dominant is not None:
             self.dominant_reward_warning.setText(
-                f"Reward warning: {dominant.name} contributes {share:.1f}% of the total average reward. "
+                f"Reward warning: {dominant.name} accounts for {dominant_share * 100:.1f}% "
+                "of the signed total reward across enabled components. "
                 "One component dominates the reward signal; review the weights."
             )
             self.dominant_reward_warning.setVisible(True)
