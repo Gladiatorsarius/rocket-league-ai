@@ -241,3 +241,41 @@ def test_unknown_statuses_do_not_grow_without_bound() -> None:
         store.apply(Message("status", {"status": f"odd {index}", "detail": ""}), now=START)
 
     assert len(store.unknown_statuses) == 20
+
+
+def test_a_restart_seen_from_a_metrics_event_keeps_the_run_running() -> None:
+    """The worker only sends a status when it changes, so a reset must not clear it."""
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0}}),
+        now=START + timedelta(seconds=10),
+    )
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 1.0, "timesteps": 208.0}}),
+        now=START + timedelta(seconds=20),
+    )
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 2.0, "timesteps": 208.0}}),
+        now=START + timedelta(seconds=25),
+    )
+
+    snapshot = snapshot_of(store)
+
+    assert snapshot.training_status is TrainingStatus.RUNNING
+    assert snapshot.ppo_iteration == 2
+    assert snapshot.total_environment_steps == 416
+    # The clock restarted with the new run, so the rate is measured over it.
+    assert snapshot.elapsed_seconds == 5.0
+    assert snapshot.steps_per_second == 416 / 5.0
+    assert snapshot.eta_seconds is not None
+
+
+def test_a_backwards_iteration_is_explained_in_the_events() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0}}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 10.0, "timesteps": 208.0}}), now=START)
+
+    assert "iteration went back from 40 to 10" in store.events[-1].message
+    assert store.events[-1].severity is Severity.INFO

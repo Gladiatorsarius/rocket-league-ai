@@ -69,14 +69,23 @@ class EventStore:
     running_since: datetime | None = None
     unknown_statuses: list[str] = field(default_factory=list)
 
-    def reset(self, now: datetime | None = None) -> None:
-        """Start over for a new run: the numbers, the history and the clock."""
+    def reset(self, now: datetime | None = None, *, keep_status: bool = False) -> None:
+        """Start over for a new run: the numbers, the history and the clock.
+
+        `keep_status` is for a restart seen from a metrics event rather than a
+        status event. The worker only sends a status when it changes, so clearing
+        it there would leave a running run reading as idle with no clock at all.
+        """
         timestamp = now or datetime.now(UTC)
+        was_running = self.status is TrainingStatus.RUNNING
         keep_events = list(self.events)
         self.__dict__.update(EventStore().__dict__)
         self.events = keep_events
         self.started_at = timestamp
         self.last_event_at = timestamp
+        if keep_status and was_running:
+            self.status = TrainingStatus.RUNNING
+            self.running_since = timestamp
 
     def _stop_clock(self, timestamp: datetime) -> None:
         if self.running_since is not None:
@@ -126,8 +135,23 @@ class EventStore:
                 iteration = values.get("iteration")
                 if isinstance(iteration, (int, float)):
                     if int(iteration) < self.iteration:
-                        # The counter went backwards, which only a new run does.
-                        self.reset(now=timestamp)
+                        # The counter went backwards: the worker restarted, or a
+                        # checkpoint was reloaded. The numbers belong to the new
+                        # run, but the status and the clock are still the
+                        # worker's to report, so they are kept.
+                        previous = self.iteration
+                        self.reset(now=timestamp, keep_status=True)
+                        self.events.append(
+                            DashboardEvent(
+                                timestamp=timestamp,
+                                severity=Severity.INFO,
+                                source=source,
+                                message=(
+                                    f"iteration went back from {previous} to {int(iteration)}; "
+                                    "counting this run from the new iteration"
+                                ),
+                            )
+                        )
                     self.iteration = int(iteration)
                 steps = values.get("timesteps")
                 if isinstance(steps, (int, float)):
