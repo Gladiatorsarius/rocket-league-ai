@@ -488,3 +488,62 @@ def test_an_unmeasured_reward_has_no_chart_point():
     updates = [decode_stats(line) for line in output.getvalue().splitlines() if line.strip()]
     assert all(update.chart is None for update in updates), "no point is charted without a measurement"
     assert updates[-1].stats.total_episodes == 2
+
+
+def test_a_line_the_library_printed_on_the_stream_does_not_stop_the_run():
+    """The learn extension writes to fd 1 from C++; that must not kill the dashboard."""
+    import time
+
+    from rocket_league_ai.communication.protocol import StatsUpdate, TrainingStats, WorkerStatus, encode_stats
+    from rocket_league_ai.training.process_source import WorkerProcessSource
+
+    class FakeProcess:
+        pid = 4242
+
+        def __init__(self) -> None:
+            import io
+
+            self.stdin = io.StringIO()
+            self.stderr = io.StringIO("")
+            self._lines = (
+                [
+                    "PPO Metrics/Average Reward: 0.5\n",
+                    encode_stats(
+                        StatsUpdate(
+                            stats=TrainingStats(
+                                status=WorkerStatus.RUNNING,
+                                ppo_iteration=3,
+                                total_environment_steps=90,
+                                total_episodes=1,
+                                elapsed_seconds=1.0,
+                                eta_seconds=2.0,
+                                steps_per_second=90.0,
+                                average_training_reward=0.5,
+                                parallel_environments=1,
+                            ),
+                            chart=None,
+                        )
+                    ),
+                ]
+            )
+            self.stdout = io.StringIO("".join(self._lines))
+
+        def poll(self) -> int:
+            return 0
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+    source = WorkerProcessSource(
+        worker_command=["fake-worker"],
+        process_factory=lambda *args, **kwargs: FakeProcess(),
+    )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and source._update is None:
+        time.sleep(0.02)
+
+    assert source._update is not None, "the message after the printed line was read"
+    assert source._update.stats.ppo_iteration == 3
+    warnings = [event for event in source._events if event.severity.value == "warning"]
+    assert any("not a message" in event.message for event in warnings)
+    source.close()

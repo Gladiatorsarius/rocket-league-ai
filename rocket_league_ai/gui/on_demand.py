@@ -9,7 +9,6 @@ honest to show instead of a blank or a stand-in.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -116,12 +115,3 @@ class OnDemandTrainingSource:
             latest_log_path="",
             unimplemented_sections=("checkpoints", "evaluations", "networks", "rewards", "resources"),
         )
-
-
-def with_experiment(snapshot: DashboardSnapshot, name: str, target: int) -> DashboardSnapshot:
-    """Put an experiment's name and target on a snapshot that came from a worker."""
-    return replace(
-        snapshot,
-        experiment_name=name or snapshot.experiment_name,
-        target_iterations=target or snapshot.target_iterations,
-    )
