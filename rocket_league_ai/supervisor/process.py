@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
-from typing import Protocol, TextIO
+from typing import Literal, Protocol, TextIO
 
 from rocket_league_ai.communication.messages import Message, MessageError, decode, encode
 from rocket_league_ai.communication.protocol import ProtocolError
@@ -168,10 +168,20 @@ class ProcessTransport:
             return False
         return True
 
+#: Which protocol a worker speaks: the supervisor's own, or the training worker's.
+Dialect = Literal["supervisor", "worker"]
+
+
 class WorkerProcess:
     """One worker: what it said, what state it is in, and how to stop it."""
 
-    def __init__(self, transport: Transport, *, name: str = "trainer", dialect: str = "supervisor") -> None:
+    def __init__(
+        self,
+        transport: Transport,
+        *,
+        name: str = "trainer",
+        dialect: Dialect = "supervisor",
+    ) -> None:
         self._transport = transport
         self._bridge = WorkerBridge()
         # Which protocol this worker speaks: "supervisor" is version 2, "worker"
@@ -210,6 +220,12 @@ class WorkerProcess:
         self._exit_code = code
         self._exit_noticed = True
         self._collect()
+
+    def record_error(self, message: str, *, source: str | None = None) -> None:
+        """Put a problem in this worker's log stream, where a person will see it."""
+        self._events.append(
+            Message(type="log", payload={"level": "error", "source": source or self.name, "message": message})
+        )
 
     def send(self, message_type: str, payload: dict | None = None, *, request_id: str | None = None) -> None:
         """Ask the worker to do something, in the dialect that worker speaks."""
