@@ -1,7 +1,8 @@
 import argparse
 
 import numpy as np
-
+import rlviser_py
+from rlbot.agents.base_agent import BaseAgent
 from rlgym.api import RLGym
 from rlgym.rocket_league.action_parsers import LookupTableAction
 from rlgym.rocket_league.obs_builders import DefaultObs
@@ -13,8 +14,6 @@ from rlgym.rocket_league.state_mutators import (
     KickoffMutator,
     MutatorSequence,
 )
-from rlbot.agents.base_agent import BaseAgent
-import rlviser_py
 
 
 def build_environment():

@@ -7,11 +7,16 @@ Rocket League AI project for:
 - RLViser live physics rendering.
 - ML/AI learning is planned; no training implementation is included yet.
 
-## Test
+## Development
 
 ```bash
-uv run pytest
+uv run pytest        # headless GUI integration tests
+uv run ruff check .  # lint
+uv run mypy          # type check
 ```
+
+CI runs the same three commands on every push to `main` and on every pull
+request (`.github/workflows/ci.yml`).
 
 ## Dashboard GUI (milestone 1)
 
