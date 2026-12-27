@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget
 from rocket_league_ai.communication.messages import COMMANDS
 from rocket_league_ai.config.models import CheckpointConfig
 from rocket_league_ai.dashboard.models import DashboardDataSource, DashboardSnapshot, SourceNotReady
+from rocket_league_ai.environment.training_packs import PackError, load_packs
 from rocket_league_ai.gui.pages.dashboard import format_duration
 from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold, not_implemented_panel
 from rocket_league_ai.gui.services import ExperimentEntry, ExperimentRepository
@@ -133,6 +134,7 @@ class TrainingPage(PageScaffold):
                 "ppo": "PPO overrides",
                 "tick_skip": "Tick skip",
                 "team_size": "Team size",
+                "packs": "Training packs",
                 "episodes": "Evaluation episodes",
             },
             caption_width=160,
@@ -216,6 +218,7 @@ class TrainingPage(PageScaffold):
                 "ppo": _ppo_values_in_effect(training.ppo.overrides, training.trajectory),
                 "tick_skip": str(config.environment.tick_skip),
                 "team_size": str(config.environment.team_size),
+                "packs": self._packs_text(),
                 "episodes": str(config.evaluation.episodes),
             }
         )
@@ -225,6 +228,16 @@ class TrainingPage(PageScaffold):
             if issues
             else "The configuration model reports no problems for this file."
         )
+
+    def _packs_text(self) -> str:
+        """The starting setups a run mixes, read from the packs file."""
+        try:
+            packs = load_packs()
+        except PackError as exc:
+            return f"unreadable: {exc}"
+        if not packs:
+            return "none, every episode starts at a kickoff"
+        return ", ".join(f"{pack.name} (weight {pack.weight:g})" for pack in packs)
 
     def _update_live(self) -> None:
         if self.data_source is None:
