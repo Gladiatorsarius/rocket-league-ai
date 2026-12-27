@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rocket_league_ai.config.models import EnvironmentConfig
+from rocket_league_ai.environment.mutators import GravityMutator
 
 
 class EnvironmentError(RuntimeError):
@@ -33,7 +34,7 @@ class EnvironmentSpaces:
 def _require_rlgym() -> dict[str, Any]:
     try:
         from rlgym.api import RLGym
-        from rlgym.rocket_league.action_parsers import LookupTableAction
+        from rlgym.rocket_league.action_parsers import LookupTableAction, RepeatAction
         from rlgym.rocket_league.done_conditions import (
             AnyCondition,
             GoalCondition,
@@ -52,6 +53,7 @@ def _require_rlgym() -> dict[str, Any]:
     return {
         "RLGym": RLGym,
         "LookupTableAction": LookupTableAction,
+        "RepeatAction": RepeatAction,
         "AnyCondition": AnyCondition,
         "GoalCondition": GoalCondition,
         "NoTouchTimeoutCondition": NoTouchTimeoutCondition,
@@ -78,6 +80,7 @@ def build_env(config: EnvironmentConfig, reward_fn: Any) -> Any:
     state_mutator = pieces["MutatorSequence"](
         pieces["FixedTeamSizeMutator"](blue_size=team_size, orange_size=opponents),
         pieces["KickoffMutator"](),
+        GravityMutator(config.gravity),
     )
     truncation = pieces["AnyCondition"](
         pieces["TimeoutCondition"](config.max_episode_seconds),
@@ -86,7 +89,7 @@ def build_env(config: EnvironmentConfig, reward_fn: Any) -> Any:
     return pieces["RLGym"](
         state_mutator=state_mutator,
         obs_builder=obs_builder,
-        action_parser=pieces["LookupTableAction"](),
+        action_parser=pieces["RepeatAction"](pieces["LookupTableAction"](), repeats=config.tick_skip),
         reward_fn=reward_fn,
         transition_engine=pieces["RocketSimEngine"](rlbot_delay=True),
         termination_cond=pieces["GoalCondition"](),

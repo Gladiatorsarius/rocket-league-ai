@@ -47,3 +47,37 @@ def test_unknown_components_are_named_in_the_error():
         validate_environment(EnvironmentConfig(obs_builder="fancy"), reward_function())
     with pytest.raises(EnvironmentError, match="unknown action parser"):
         validate_environment(EnvironmentConfig(action_parser="continuous"), reward_function())
+
+
+def test_one_action_advances_the_configured_number_of_ticks():
+    """tick_skip is carried by the action shape, so this pins it on the engine."""
+    import numpy as np
+
+    for tick_skip in (1, 8):
+        env = build_env(EnvironmentConfig(tick_skip=tick_skip), reward_function())
+        obs = env.reset()
+        if isinstance(obs, tuple):
+            obs = obs[0]
+        before = env.state.tick_count
+        env.step({agent: np.array([0]) for agent in obs})
+        advanced = env.state.tick_count - before
+        assert advanced == tick_skip, f"tick_skip {tick_skip} advanced {advanced} ticks"
+
+
+def test_configured_gravity_reaches_the_engine():
+    """Gravity was validated and then dropped; the state carries the multiplier."""
+    env = build_env(EnvironmentConfig(gravity=325.0), reward_function())
+    env.reset()
+    assert env.state.config.gravity == pytest.approx(0.5)
+
+
+def test_an_action_of_the_wrong_shape_is_refused_not_silently_shortened():
+    """A two-entry action used to advance two ticks instead of the configured eight."""
+    import numpy as np
+
+    env = build_env(EnvironmentConfig(tick_skip=8), reward_function())
+    obs = env.reset()
+    if isinstance(obs, tuple):
+        obs = obs[0]
+    with pytest.raises(ValueError, match="shape"):
+        env.step({agent: np.array([0, 0]) for agent in obs})

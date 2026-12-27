@@ -23,7 +23,6 @@ class EnvironmentConfig:
     tick_skip: int = 8
     team_size: int = 1
     spawn_opponents: bool = False
-    game_speed: float = 100.0
     gravity: float = 650.0
     max_episode_seconds: float = 60.0
     no_touch_timeout_seconds: float = 10.0
@@ -34,8 +33,6 @@ class EnvironmentConfig:
             problems.append("tick_skip must be between 1 and 120")
         if not 1 <= self.team_size <= 3:
             problems.append("team_size must be between 1 and 3")
-        if not 1.0 <= self.game_speed <= 1000.0:
-            problems.append("game_speed must be between 1 and 1000")
         if not 0.0 < self.gravity <= 2000.0:
             problems.append("gravity must be between 0 and 2000")
         if not 1.0 <= self.max_episode_seconds <= 3600.0:
