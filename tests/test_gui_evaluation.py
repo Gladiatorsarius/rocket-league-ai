@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PyQt6.QtWidgets import QLabel
+from rocket_league_ai.config.io import create_experiment_layout
+from rocket_league_ai.config.models import ExperimentConfig
+from rocket_league_ai.gui.main import MainWindow
+from rocket_league_ai.gui.metrics_service import MetricsService
+from rocket_league_ai.gui.pages.evaluation import EvaluationPage
+from rocket_league_ai.gui.services import ExperimentRepository
+from rocket_league_ai.training.metrics import EVALUATION, TRAINING, MetricsRecorder
+
+
+def visible_texts(widget) -> str:
+    return "\n".join(label.text() for label in widget.findChildren(QLabel) if label.isVisible())
+
+
+def table_cells(table) -> list[list[str]]:
+    return [
+        [table.item(row, column).text() for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
+
+
+@pytest.fixture
+def experiments_root(tmp_path: Path) -> Path:
+    root = tmp_path / "experiments"
+    root.mkdir()
+    return root
+
+
+def write_metrics(root: Path, training: dict[int, dict[str, float]], evaluation: dict[int, dict[str, float]]) -> None:
+    paths = create_experiment_layout(root, ExperimentConfig(name="baseline"))
+    recorder = MetricsRecorder()
+    for iteration, values in training.items():
+        recorder.log(TRAINING).append(iteration, values)
+    for iteration, values in evaluation.items():
+        recorder.log(EVALUATION).append(iteration, values)
+    recorder.to_csv(paths["metrics"])
+
+
+def test_recorded_evaluation_metrics_are_summarised(qapp, experiments_root: Path):
+    write_metrics(
+        experiments_root,
+        {10: {"reward": 1.0}},
+        {10: {"win_rate": 0.25}, 20: {"win_rate": 0.75}},
+    )
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "1 evaluation metric"
+    cells = table_cells(page.table)
+    assert cells == [["win_rate", "2", "0.2500", "0.7500", "0.2500", "0.7500", "0.5000"]]
+    assert not page.empty_label.isVisible()
+    page.close()
+
+
+def test_training_metrics_are_not_shown_as_evaluation_results(qapp, experiments_root: Path):
+    write_metrics(experiments_root, {10: {"reward": 1.0}}, {})
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "No evaluation metrics"
+    assert page.table.rowCount() == 0
+    assert page.empty_label.isVisible()
+    assert "reward" not in page.table.item(0, 0).text() if page.table.rowCount() else True
+    page.close()
+
+
+def test_no_evaluation_record_is_stated_plainly(qapp, experiments_root: Path):
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    texts = visible_texts(page)
+    assert "No evaluation metric has been recorded" in page.empty_label.text()
+    assert "Per-checkpoint evaluation results: not implemented in this milestone" in texts
+    assert "shows no win rate, goal count or per-checkpoint score" in texts
+    assert "Starting an evaluation: not implemented in this milestone" in texts
+    page.close()
+
+
+def test_a_broken_evaluation_log_is_reported(qapp, experiments_root: Path):
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    (paths["metrics"] / "evaluation_metrics.csv").write_text(
+        "kind,iteration,win_rate\nevaluation,10,high\n", encoding="utf-8"
+    )
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "Metric log error"
+    assert page.error_banner.isVisible()
+    assert "win_rate is not a number" in page.error_banner.text()
+    page.close()
+
+
+def test_no_experiment_is_an_honest_state(qapp, tmp_path: Path):
+    page = EvaluationPage(ExperimentRepository(tmp_path / "absent"), MetricsService(tmp_path / "absent"))
+    page.show()
+    qapp.processEvents()
+
+    assert page.status_badge.text() == "No experiment"
+    assert page.selector.combo.count() == 0
+    assert page.table.rowCount() == 0
+    page.close()
+
+
+def test_the_window_opens_the_real_evaluation_page(qapp, experiments_root: Path):
+    write_metrics(experiments_root, {}, {10: {"win_rate": 0.5}})
+    window = MainWindow(experiments_root=experiments_root)
+    window.resize(1024, 700)
+    window.show()
+    qapp.processEvents()
+
+    window.nav_buttons["Evaluation"].click()
+    qapp.processEvents()
+
+    assert window.current_page_name == "Evaluation"
+    assert window.evaluation_page.isVisible()
+    assert "Evaluation" not in window.placeholder_pages
+    assert window.evaluation_page.table.rowCount() == 1
+    assert window.evaluation_page.minimumSizeHint().width() <= window.evaluation_page.width()
+    assert not window.evaluation_page.grab().isNull()
+    window.close()
+    qapp.processEvents()

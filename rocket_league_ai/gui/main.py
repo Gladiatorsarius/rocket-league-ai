@@ -24,8 +24,10 @@ from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
 from rocket_league_ai.gui.pages.analytics import AnalyticsPage
+from rocket_league_ai.gui.pages.checkpoints import CheckpointsPage
 from rocket_league_ai.gui.pages.configuration import ConfigurationPage
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
+from rocket_league_ai.gui.pages.evaluation import EvaluationPage
 from rocket_league_ai.gui.pages.experiments import ExperimentsPage
 from rocket_league_ai.gui.pages.logs import LogsPage
 from rocket_league_ai.gui.pages.models import ModelsPage
@@ -102,9 +104,13 @@ class MainWindow(QMainWindow):
         self.rewards_page = RewardsPage(repository)
         self.training_page = TrainingPage(repository, self.data_source)
         self.analytics_page = AnalyticsPage(repository)
+        self.checkpoints_page = CheckpointsPage(repository)
+        self.evaluation_page = EvaluationPage(repository)
         implemented: dict[str, QWidget] = {
             "Training": self.training_page,
             "Analytics": self.analytics_page,
+            "Checkpoints": self.checkpoints_page,
+            "Evaluation": self.evaluation_page,
             "Rewards": self.rewards_page,
             "Models / Networks": self.models_page,
             "Experiments": self.experiments_page,
@@ -166,7 +172,8 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
         footer = QLabel(
-            "Milestone 3 · Training, Rewards, Models,\nAnalytics, Experiments, Configuration, Logs"
+            "Milestone 3 · Training, Rewards, Models, Checkpoints, Analytics,\n"
+            "Evaluation, Experiments, Configuration, Logs"
         )
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)
