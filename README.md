@@ -21,7 +21,8 @@ request (`.github/workflows/ci.yml`).
 ## Dashboard GUI (milestone 2)
 
 ```bash
-uv run python -m rocket_league_ai
+uv run python -m rocket_league_ai          # live simulated worker process
+uv run python -m rocket_league_ai --demo   # static fake demo snapshot
 ```
 
 Only the Dashboard page is implemented in this milestone. The GUI runs in one
