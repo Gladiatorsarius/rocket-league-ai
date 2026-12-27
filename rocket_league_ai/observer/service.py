@@ -163,6 +163,23 @@ class ObserverProcessService:
         self._ensure_process()
         self._send(StartObserver(checkpoint=checkpoint, playback_speed=self._speed))
 
+    def set_experiment_root(self, root: str | Path | None) -> None:
+        """Watch a different experiment, stopping a run that watches the old one.
+
+        The observer plays one experiment's checkpoints, so a run of the old one has to
+        end before the new one can be watched; leaving it running would report numbers
+        for a checkpoint nobody is looking at.
+        """
+        resolved = Path(root).expanduser().resolve() if root else None
+        with self._lock:
+            running = self._process is not None
+        if running:
+            self.stop()
+        self.experiment_root = resolved
+        with self._lock:
+            self._status = None
+            self._error = None
+
     def stop(self) -> None:
         if self._process is None:
             return

@@ -81,6 +81,9 @@ class MainWindow(QMainWindow):
             if data_source is not None
             else OnDemandTrainingSource(self._start_selected_experiment)
         )
+        # An observer service given to the window keeps whatever experiment it was built
+        # with; one built here follows the experiment selected in the window.
+        self._observer_follows_selection = observer_service is None
         self.observer_service = observer_service if observer_service is not None else ObserverProcessService()
         self.last_refresh_error: Exception | None = None
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -122,6 +125,11 @@ class MainWindow(QMainWindow):
         # The selector already shows an experiment, so that is the one Start trains.
         preselected = self.training_page.selector.current_entry
         self.selected_experiment = preselected.name if preselected is not None else None
+        if self._observer_follows_selection and self.selected_experiment:
+            # The viewer watches the experiment the window already has selected.
+            self.observer_service.set_experiment_root(
+                self.experiments_root / self.selected_experiment
+            )
         self.analytics_page = AnalyticsPage(repository)
         self.checkpoints_page = CheckpointsPage(repository)
         self.evaluation_page = EvaluationPage(repository)
@@ -338,8 +346,16 @@ class MainWindow(QMainWindow):
         self._show_status(f"{label} command sent to the training worker.", 6000)
 
     def _select_experiment(self, name: str) -> None:
-        """Remember which experiment the Start control would train."""
+        """Remember which experiment the Start control would train, and what the viewer watches."""
         self.selected_experiment = name or None
+        if not self._observer_follows_selection:
+            return
+        root = self.experiments_root / name if name else None
+        current = self.observer_service.experiment_root
+        if current == (root.resolve() if root else None):
+            return
+        self.observer_service.set_experiment_root(root)
+        self.refresh_viewer(quiet=True)
 
     def _start_selected_experiment(self) -> Any:
         """Build the real source for the selected experiment, when Start is pressed."""
