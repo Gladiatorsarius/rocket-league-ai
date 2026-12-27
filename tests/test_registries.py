@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+
 import pytest
 from rocket_league_ai.ai.registry import (
     DiscoveryError,
@@ -69,7 +71,10 @@ def test_reward_function_sums_weighted_components():
     reward = build_reward_function(config)
     assert isinstance(reward, CompositeReward)
     assert reward.names == ["constant", "zero"]
-    assert reward.get_rewards(["a", "b"], state=None, shared_info={}) == {"a": 1.0, "b": 1.0}
+    assert reward.get_rewards(["a", "b"], state=None, is_terminated={}, is_truncated={}, shared_info={}) == {
+        "a": 1.0,
+        "b": 1.0,
+    }
 
 
 def test_disabled_components_are_not_built():
@@ -116,4 +121,37 @@ def test_non_finite_component_value_is_refused():
             return float("nan")
 
     with pytest.raises(RewardRegistryError, match="non-finite"):
-        CompositeReward([("broken", Broken())]).get_rewards(["a"], state=None, shared_info={})
+        CompositeReward([("broken", Broken())]).get_rewards(
+            ["a"], state=None, is_terminated={}, is_truncated={}, shared_info={}
+        )
+
+
+def test_reward_signature_matches_rlgym_two():
+    from rlgym.api import RewardFunction
+
+    ours = inspect.signature(CompositeReward.get_rewards).parameters
+    theirs = inspect.signature(RewardFunction.get_rewards).parameters
+    assert list(ours) == list(theirs)
+    assert list(ours) == ["self", "agents", "state", "is_terminated", "is_truncated", "shared_info"]
+
+
+def test_component_that_declares_the_flags_receives_them():
+    seen: dict[str, object] = {}
+
+    class FlagAware:
+        def __call__(self, state, is_terminated, is_truncated, shared_info):
+            seen["terminated"] = is_terminated
+            seen["truncated"] = is_truncated
+            return 0.25
+
+    class Simple:
+        def __call__(self, state, shared_info):
+            return 0.5
+
+    reward = CompositeReward([("flag_aware", FlagAware()), ("simple", Simple())])
+    result = reward.get_rewards(
+        ["a"], state=None, is_terminated={"a": True}, is_truncated={"a": False}, shared_info={}
+    )
+
+    assert result == {"a": 0.75}
+    assert seen == {"terminated": {"a": True}, "truncated": {"a": False}}

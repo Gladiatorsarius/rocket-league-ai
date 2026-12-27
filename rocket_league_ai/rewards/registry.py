@@ -99,15 +99,34 @@ def _build_component(entry: RewardEntry, config: RewardComponentConfig) -> Any:
     return component_class(weight=config.weight, **config.params)
 
 
+def _accepts_flags(component: Any) -> bool:
+    """Whether a component's call signature takes the termination flags."""
+    try:
+        parameters = inspect.signature(component).parameters
+    except (TypeError, ValueError):  # a builtin or a C callable: assume the simple shape
+        return False
+    return "is_terminated" in parameters and "is_truncated" in parameters
+
+
 class CompositeReward:
     """Sums the weighted contributions of the configured components.
 
-    Implements the RLGym reward function protocol without importing RLGym, so it
-    can be unit tested on its own.
+    Implements the RLGym 2.0 reward function protocol without importing RLGym,
+    so it can be unit tested on its own. The signature matters: RLGym calls
+    ``get_rewards(agents, state, is_terminated, is_truncated, shared_info)``, and
+    a reward function with the older three-argument shape raises TypeError on
+    the first environment step.
+
+    A component is called ``component(state, shared_info)``. A component that
+    needs the termination flags declares them as ``component(state, is_terminated,
+    is_truncated, shared_info)`` and receives them; the flags are inspected once
+    when the composite is built, so the call is decided ahead of time rather than
+    guessed per step.
     """
 
     def __init__(self, components: list[tuple[str, Any]]) -> None:
         self._components = components
+        self._wants_flags = {id(component): _accepts_flags(component) for _, component in components}
 
     @property
     def names(self) -> list[str]:
@@ -119,11 +138,22 @@ class CompositeReward:
             if callable(reset):
                 reset(agents, initial_state, shared_info)
 
-    def get_rewards(self, agents: list[Any], state: Any, shared_info: dict[str, Any]) -> dict[Any, float]:
+    def get_rewards(
+        self,
+        agents: list[Any],
+        state: Any,
+        is_terminated: dict[Any, bool],
+        is_truncated: dict[Any, bool],
+        shared_info: dict[str, Any],
+    ) -> dict[Any, float]:
         rewards = dict.fromkeys(agents, 0.0)
         for name, component in self._components:
+            wants_flags = self._wants_flags[id(component)]
             for agent in agents:
-                value = float(component(state, shared_info))
+                if wants_flags:
+                    value = float(component(state, is_terminated, is_truncated, shared_info))
+                else:
+                    value = float(component(state, shared_info))
                 if not math.isfinite(value):
                     raise RewardRegistryError(
                         f"reward component {name!r} returned a non-finite value for agent {agent!r}"
