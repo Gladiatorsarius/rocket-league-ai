@@ -377,6 +377,30 @@ QHeaderView::section {
 QTableWidget::item {
     padding: 5px 7px;
 }
+QSpinBox, QDoubleSpinBox {
+    background-color: $button_bg;
+    color: $button_text;
+    border: 1px solid $button_border;
+    border-radius: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    selection-background-color: $table_selection_bg;
+    selection-color: $table_selection_text;
+}
+QSpinBox:focus, QDoubleSpinBox:focus {
+    border-color: $button_hover_border;
+}
+QSpinBox:disabled, QDoubleSpinBox:disabled {
+    background-color: $disabled_bg;
+    color: $disabled_text;
+    border-color: $disabled_border;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button,
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+    background-color: $button_bg;
+    border: 1px solid $button_border;
+    width: 14px;
+}
 QComboBox {
     background-color: $button_bg;
     color: $button_text;
