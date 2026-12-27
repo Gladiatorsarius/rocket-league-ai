@@ -85,16 +85,17 @@ class EvaluationSummary:
 
 @dataclass(frozen=True)
 class ResourceUsage:
-    cpu_percent: float
-    ram_used_gb: float
-    ram_total_gb: float
+    #: Absent when nothing measured them; a panel says so rather than showing zero.
+    cpu_percent: float | None = None
+    ram_used_gb: float | None = None
+    ram_total_gb: float | None = None
     gpu_percent: float | None = None
     vram_used_gb: float | None = None
     vram_total_gb: float | None = None
 
     @property
     def ram_percent(self) -> float | None:
-        if self.ram_total_gb <= 0:
+        if self.ram_used_gb is None or self.ram_total_gb is None or self.ram_total_gb <= 0:
             return None
         return self.ram_used_gb / self.ram_total_gb * 100.0
 
@@ -158,8 +159,8 @@ class DashboardSnapshot:
     networks: tuple[NetworkSummary, ...]
     latest_log_path: str
     is_demo: bool = False
-    #: Panels whose values are demo/template data rather than live measurements.
-    demo_sections: tuple[str, ...] = ()
+    #: Panels nothing measures yet. They say so instead of showing a stand-in value.
+    unimplemented_sections: tuple[str, ...] = ()
 
 
 class SourceNotReady(RuntimeError):

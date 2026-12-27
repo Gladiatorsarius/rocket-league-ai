@@ -247,8 +247,8 @@ def test_gui_controls_separate_worker_process_and_streams_updates(qapp, windows)
     assert source.process.poll() is None
     assert _wait_until(qapp, lambda: dashboard.snapshot is not None)
     initial = source.snapshot()
-    assert initial.is_demo is True
-    assert initial.demo_sections == (
+    assert initial.is_demo is False
+    assert initial.unimplemented_sections == (
         "checkpoints",
         "evaluations",
         "networks",

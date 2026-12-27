@@ -166,6 +166,9 @@ class DashboardPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        # The page paints its own background, so it reads correctly on its own as
+        # well as inside the main window.
+        self.setObjectName("pageRoot")
         self.snapshot: DashboardSnapshot | None = None
         self._chips: dict[str, QLabel] = {}
         self._supported_commands: frozenset[str] = frozenset({"start", "pause", "resume", "stop"})
@@ -544,14 +547,14 @@ class DashboardPage(QWidget):
         return frame
 
     @property
-    def demo_chips(self) -> dict[str, QLabel]:
-        """The demo chips by section name, so tests can check what is marked."""
+    def unimplemented_chips(self) -> dict[str, QLabel]:
+        """The "not implemented" chips by section name, so tests can check what is marked."""
         return dict(self._chips)
 
     def _chip(self, section: str) -> QLabel:
-        chip = QLabel("DEMO")
+        chip = QLabel("NOT IMPLEMENTED")
         chip.setObjectName("demoChip")
-        chip.setToolTip("This panel shows demo values, not measurements from a live process")
+        chip.setToolTip("Nothing measures this panel yet, so it shows no values")
         chip.setVisible(False)
         self._chips[section] = chip
         return chip
@@ -578,10 +581,10 @@ class DashboardPage(QWidget):
             self.error_banner.setText("")
             self.error_banner.setVisible(False)
 
-    def _update_demo_chips(self, snapshot: DashboardSnapshot) -> None:
-        demo_sections = set(snapshot.demo_sections)
+    def _update_unimplemented_chips(self, snapshot: DashboardSnapshot) -> None:
+        sections = set(snapshot.unimplemented_sections)
         for section, chip in self._chips.items():
-            chip.setVisible(section in demo_sections)
+            chip.setVisible(section in sections)
 
     def update_snapshot(self, snapshot: DashboardSnapshot) -> None:
         changed = snapshot != self.snapshot
@@ -591,7 +594,7 @@ class DashboardPage(QWidget):
         if not changed:
             return
         self._update_header(snapshot)
-        self._update_demo_chips(snapshot)
+        self._update_unimplemented_chips(snapshot)
         self._update_overview(snapshot)
         self._update_reward_chart(snapshot)
         self._update_evaluation(snapshot)
@@ -757,11 +760,14 @@ class DashboardPage(QWidget):
         self._update_process(self.observer_process_badge, self.observer_process_detail_label, snapshot.observer_process)
 
         resources = snapshot.resources
-        self.cpu_bar.set_resource(resources.cpu_percent, f"{resources.cpu_percent:.1f}%")
+        if resources.cpu_percent is None:
+            self.cpu_bar.set_resource(None, "Not implemented")
+        else:
+            self.cpu_bar.set_resource(resources.cpu_percent, f"{resources.cpu_percent:.1f}%")
 
         ram_percent = resources.ram_percent
         if ram_percent is None:
-            self.ram_bar.set_resource(None, "Unavailable")
+            self.ram_bar.set_resource(None, "Not implemented")
         else:
             self.ram_bar.set_resource(
                 ram_percent,
@@ -769,13 +775,13 @@ class DashboardPage(QWidget):
             )
 
         if resources.gpu_percent is None:
-            self.gpu_bar.set_resource(None, "Unavailable")
+            self.gpu_bar.set_resource(None, "Not implemented")
         else:
             self.gpu_bar.set_resource(resources.gpu_percent, f"{resources.gpu_percent:.1f}%")
 
         vram_percent = resources.vram_percent
         if vram_percent is None:
-            self.vram_bar.set_resource(None, "Unavailable")
+            self.vram_bar.set_resource(None, "Not implemented")
         else:
             self.vram_bar.set_resource(
                 vram_percent,

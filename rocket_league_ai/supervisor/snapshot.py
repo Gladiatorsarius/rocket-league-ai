@@ -280,7 +280,7 @@ def build_snapshot(
         networks=(),
         latest_log_path="",
         is_demo=False,
-        demo_sections=(),
+        unimplemented_sections=(),
     )
 
 

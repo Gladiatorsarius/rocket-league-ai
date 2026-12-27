@@ -553,10 +553,10 @@ def test_controls_only_offer_commands_the_source_supports(qapp, make_window):
     assert "not connected to a training process" in window.statusBar().currentMessage()
 
 
-def test_demo_chips_mark_only_the_panels_the_source_declares(qapp, make_window):
-    snapshot = replace(build_fake_snapshot(), demo_sections=("checkpoints", "events"))
+def test_unimplemented_chips_mark_only_the_panels_the_source_declares(qapp, make_window):
+    snapshot = replace(build_fake_snapshot(), unimplemented_sections=("checkpoints", "events"))
     window = make_window(FakeDashboardSource(snapshot))
-    chips = window.dashboard.demo_chips
+    chips = window.dashboard.unimplemented_chips
 
     assert chips["checkpoints"].isVisible()
     assert chips["events"].isVisible()
@@ -614,3 +614,98 @@ def test_the_window_builds_every_page_in_nav_order(qapp, make_window):
     viewer_index = PAGE_NAMES.index("Simulation Viewer / RLViser")
     assert window.pages_stack.widget(viewer_index) is window.viewer
     assert "Simulation Viewer / RLViser" not in window.placeholder_pages
+
+
+def test_a_real_run_source_is_built_from_an_experiment(tmp_path, monkeypatch) -> None:
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.services import ExperimentRepository, ServiceError, training_source
+
+    started: dict[str, object] = {}
+
+    def fake_for_real_run(config_path, **kwargs):
+        started["config"] = config_path
+        started["kwargs"] = kwargs
+        raise ServiceError("the test does not start a real worker")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run",
+        staticmethod(fake_for_real_run),
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+    entry = ExperimentRepository(experiments).entry("demo")
+
+    with pytest.raises(ServiceError):
+        training_source(entry, processes=2, iterations=10)
+
+    assert str(started["config"]).endswith("demo/config.json")
+    assert started["kwargs"]["processes"] == 2
+    assert started["kwargs"]["iterations"] == 10
+    assert started["kwargs"]["experiment_name"] == "demo"
+
+
+def test_launching_the_app_starts_no_training_run(qapp, tmp_path, monkeypatch) -> None:
+    """A window is built, nothing is spawned, and the pages say so."""
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the app must not start a training run by itself")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run", forbidden
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+
+    window = MainWindow(experiments_root=experiments)
+    window.show()
+    qapp.processEvents()
+    window.refresh_dashboard()
+    qapp.processEvents()
+
+    snapshot = window.data_source.snapshot()
+    assert snapshot.training_status.value == "idle"
+    assert snapshot.average_training_reward is None
+    assert any("No run has been started" in event.message for event in snapshot.recent_events)
+    assert window.data_source.running is False
+    window.close()
+
+
+def test_the_start_control_starts_the_selected_experiment(qapp, tmp_path, monkeypatch) -> None:
+    from rocket_league_ai.config.io import save_config
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+    from rocket_league_ai.gui.services import ServiceError
+
+    started: dict[str, object] = {}
+
+    def fake_for_real_run(config_path, **kwargs):
+        started["config"] = config_path
+        started["kwargs"] = kwargs
+        raise ServiceError("the test does not start a real worker")
+
+    monkeypatch.setattr(
+        "rocket_league_ai.training.process_source.WorkerProcessSource.for_real_run",
+        staticmethod(fake_for_real_run),
+    )
+    experiments = tmp_path / "experiments"
+    (experiments / "demo").mkdir(parents=True)
+    save_config(ExperimentConfig(name="demo"), experiments / "demo" / "config.json")
+
+    window = MainWindow(experiments_root=experiments)
+    window.show()
+    qapp.processEvents()
+    window.training_page.selector.combo.setCurrentText("demo")
+    qapp.processEvents()
+
+    with pytest.raises(ServiceError):
+        window.data_source.send_command("start")
+
+    assert str(started["config"]).endswith("demo/config.json")
+    assert started["kwargs"]["experiment_name"] == "demo"
+    window.close()

@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from rocket_league_ai.ai.registry import DiscoveryError, NetworkEntry, discover_networks
 from rocket_league_ai.config.io import ConfigError, load_config
@@ -318,3 +319,35 @@ class RewardRegistryService:
             return discover_rewards(search_paths), None
         except DiscoveryError as exc:
             return (), str(exc)
+
+
+def training_source(
+    entry: ExperimentEntry,
+    *,
+    runs_folder: str | Path | None = None,
+    processes: int = 1,
+    iterations: int | None = None,
+    save_every: int | None = None,
+) -> Any:
+    """A live dashboard source over one experiment's real training run.
+
+    Nothing is started here: the source owns the worker process it starts, and the
+    app decides when a run begins.
+    """
+    from rocket_league_ai.training.process_source import WorkerProcessSource
+
+    if entry.config is None:
+        raise ServiceError(f"{entry.name} has no readable config.json, so it cannot be trained")
+
+    config = entry.config
+    runs = Path(runs_folder) if runs_folder is not None else entry.root / "runs"
+    target = iterations if iterations is not None else config.training.target_iterations
+    return WorkerProcessSource.for_real_run(
+        str(entry.config_path),
+        runs_folder=str(runs),
+        processes=processes,
+        iterations=target,
+        save_every=save_every,
+        experiment_name=entry.name,
+        target_iterations=target,
+    )
