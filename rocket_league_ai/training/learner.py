@@ -240,15 +240,19 @@ def trajectory_processor_config(config: ExperimentConfig) -> Any:
 
 def build_agent_controller_config(config: ExperimentConfig) -> Any:
     """The controller's config, with his PPO values and trajectory values in it."""
+    from rlgym_learn_algos.ppo.experience_buffer import ExperienceBufferConfigModel
     from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentControllerConfigModel
     from rlgym_learn_algos.ppo.ppo_learner import PPOLearnerConfigModel
 
-    return PPOAgentControllerConfigModel(
-        run_name=config.name,
-        random_seed=config.training.seed if config.training.seed is not None else 123,
-        learner_config=PPOLearnerConfigModel(**ppo.learner_parameters(config.training.ppo.overrides)),
-        # A dict here is what the library's own config loader accepts; it
-        # validates the nested trajectory processor model when the controller
-        # loads this config.
-        experience_buffer_config={"trajectory_processor_config": trajectory_processor_config(config)},  # type: ignore[arg-type]
-    )
+    settings: dict[str, Any] = {
+        "run_name": config.name,
+        "learner_config": PPOLearnerConfigModel(**ppo.learner_parameters(config.training.ppo.overrides)),
+        "experience_buffer_config": ExperienceBufferConfigModel(
+            trajectory_processor_config=trajectory_processor_config(config)
+        ),
+    }
+    if config.training.seed is not None:
+        # Passed only when the experiment sets one, so a run without a seed gets
+        # the library's own default rather than a number this app made up.
+        settings["random_seed"] = config.training.seed
+    return PPOAgentControllerConfigModel(**settings)
