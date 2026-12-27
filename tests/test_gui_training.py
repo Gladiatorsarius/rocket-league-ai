@@ -223,6 +223,16 @@ def test_the_plan_shows_the_iteration_size_and_the_checkpoint_cadence(
 
     assert page.plan_grid.values["timesteps"].text() == "2,500"
     assert page.plan_grid.values["checkpoints"].text() == (
-        "every 25 iterations, keeping the latest 4"
+        "every 25 iterations, keeping the latest 4 and the best"
     )
     page.close()
+
+
+def test_zero_kept_checkpoints_is_not_described_as_keeping_everything() -> None:
+    """prune(0) keeps only the best, so the page must not say the others are safe."""
+    from rocket_league_ai.config.models import CheckpointConfig
+    from rocket_league_ai.gui.pages.training import _checkpoint_cadence
+
+    assert _checkpoint_cadence(CheckpointConfig(every_iterations=50, keep_latest=0)) == (
+        "every 50 iterations, keeping only the best checkpoint"
+    )
