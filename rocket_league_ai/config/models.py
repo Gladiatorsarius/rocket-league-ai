@@ -176,12 +176,19 @@ class CheckpointConfig:
 @dataclass(frozen=True)
 class EvaluationConfig:
     episodes: int = 10
+    #: An evaluation plays the checkpoint alone. An opponent is not implemented yet,
+    #: so the only value that runs is "none"; anything else is refused, not ignored.
     opponent: str = "none"
     seed: int | None = None
     speed: float = 1.0
 
     def issues(self) -> list[str]:
         problems: list[str] = []
+        if self.opponent != "none":
+            problems.append(
+                f"evaluating against an opponent ({self.opponent!r}) is not implemented yet; "
+                'use "none" to evaluate the checkpoint alone'
+            )
         if not 1 <= self.episodes <= 10000:
             problems.append("evaluation episodes must be between 1 and 10000")
         if not 0.1 <= self.speed <= 10.0:
