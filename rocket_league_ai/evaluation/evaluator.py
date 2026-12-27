@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from rocket_league_ai.evaluation.results import (
     EvaluationError,
     EvaluationResult,
     EvaluationSettings,
+    EvaluationSummary,
     ResultStore,
     evaluate,
     library_versions,
@@ -40,8 +42,8 @@ def run_evaluation(
     settings: EvaluationSettings | None = None,
     environment: Any = None,
     policy: Any = None,
-    on_episode: Any = None,
-    should_stop: Any = None,
+    on_episode: Callable[[int, EvaluationSummary], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> EvaluationResult:
     """Evaluate one checkpoint without training it.
 

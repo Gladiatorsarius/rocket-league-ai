@@ -148,3 +148,37 @@ def test_a_real_training_run_is_started_with_the_worker_dialect(monkeypatch) -> 
     command = started["command"]
     assert command[1:4] == ["-m", "rocket_league_ai.training.worker", "--real"]
     assert worker.dialect == "worker"
+
+
+def test_an_evaluation_is_started_in_its_own_process(monkeypatch) -> None:
+    import json
+
+    from rocket_league_ai.supervisor.supervisor import Supervisor
+
+    started: dict[str, object] = {}
+
+    def fake_transport(command, cwd=None):
+        started["command"] = list(command)
+        return FakeTransport()
+
+    monkeypatch.setattr("rocket_league_ai.supervisor.supervisor.ProcessTransport", fake_transport)
+    supervisor = Supervisor()
+
+    worker = supervisor.start_evaluation(
+        "evaluation",
+        "experiments/demo/config.json",
+        "ckpt-0001",
+        experiment_root="experiments/demo",
+        episodes=5,
+        seed=11,
+    )
+
+    command = started["command"]
+    assert command[1:3] == ["-m", "rocket_league_ai.evaluation.worker"]
+    assert command[command.index("--checkpoint") + 1] == "ckpt-0001"
+    assert command[command.index("--episodes") + 1] == "5"
+    assert command[command.index("--seed") + 1] == "11"
+    assert worker.dialect == "evaluation"
+
+    supervisor.cancel_evaluation("evaluation")
+    assert json.loads(worker._transport.written[-1]) == {"command": "cancel"}

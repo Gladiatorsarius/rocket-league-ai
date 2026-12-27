@@ -77,6 +77,33 @@ class Supervisor:
         )
         return self.start(name, command, cwd=cwd, dialect="worker")
 
+    def start_evaluation(
+        self,
+        name: str,
+        config_path: str,
+        checkpoint: str,
+        *,
+        experiment_root: str | None = None,
+        episodes: int | None = None,
+        seed: int | None = None,
+        cwd: str | None = None,
+    ) -> WorkerProcess:
+        """Evaluate one checkpoint in its own process under this supervisor."""
+        from rocket_league_ai.evaluation.command import evaluation_command
+
+        command = evaluation_command(
+            config_path,
+            checkpoint,
+            experiment_root=experiment_root,
+            episodes=episodes,
+            seed=seed,
+        )
+        return self.start(name, command, cwd=cwd, dialect="evaluation")
+
+    def cancel_evaluation(self, name: str = "evaluation") -> None:
+        """Ask an evaluation process to stop at the end of the episode it is playing."""
+        self.send(name, "cancel_evaluation")
+
     def attach(self, name: str, worker: WorkerProcess) -> None:
         """Take ownership of a worker handle, so a caller can hand one over."""
         if self._stopping:
