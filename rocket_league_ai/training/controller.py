@@ -8,6 +8,9 @@ around them and hands the controller its configuration.
 
 from __future__ import annotations
 
+import contextlib
+import sys
+from collections.abc import Iterator
 from typing import Any
 
 from rocket_league_ai.config.models import ExperimentConfig
@@ -24,16 +27,29 @@ class ControllerError(RuntimeError):
     """The controller cannot be assembled or loaded."""
 
 
+@contextlib.contextmanager
+def _library_output_on_stderr() -> Iterator[None]:
+    """Send the library's own printing to stderr while it works.
+
+    The library prints progress from its build, load and save calls. A training
+    worker's stdout carries protocol lines, so anything else written there would
+    be read as a malformed message.
+    """
+    with contextlib.redirect_stdout(sys.stderr):
+        yield
+
+
 def build_agent_controller(config: ExperimentConfig) -> Any:
     """The controller the backend drives, with his values inside it."""
     from rlgym_learn_algos.ppo.ppo_agent_controller import PPOAgentController
 
-    return PPOAgentController(
-        actor_critic_factory=build_actor_critic_factory(config),
-        optimizers_factory=build_optimizers_factory(config),
-        experience_buffer=build_experience_buffer(),
-        metrics_logger=build_metrics_logger(),
-    )
+    with _library_output_on_stderr():
+        return PPOAgentController(
+            actor_critic_factory=build_actor_critic_factory(config),
+            optimizers_factory=build_optimizers_factory(config),
+            experience_buffer=build_experience_buffer(),
+            metrics_logger=build_metrics_logger(),
+        )
 
 
 def agent_controller_load_config(
@@ -68,7 +84,19 @@ def agent_controller_load_config(
 
 def load_agent_controller(controller: Any, derived_config: Any) -> None:
     """Load the controller, once its spaces are known and before the first round."""
-    controller.load(derived_config)
+    with _library_output_on_stderr():
+        controller.load(derived_config)
+
+
+def save_agent_controller(controller: Any) -> None:
+    """Write one checkpoint of the controller.
+
+    The library's own metrics logger persists nothing, so a resumed run starts
+    with an empty library-side metrics history: the numbers a run reports are the
+    ones it measured itself, kept in the app's own log.
+    """
+    with _library_output_on_stderr():
+        controller.save_checkpoint()
 
 
 def checkpoint_folder(controller: Any) -> str:

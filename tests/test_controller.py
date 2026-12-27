@@ -16,6 +16,7 @@ from rocket_league_ai.training.controller import (  # noqa: E402
     build_agent_controller,
     checkpoint_folder,
     load_agent_controller,
+    save_agent_controller,
 )
 
 
@@ -106,7 +107,12 @@ def test_a_resumed_run_reads_the_checkpoint_it_was_given_and_writes_elsewhere(tm
     first = build_agent_controller(config)
     first.set_space_types({0: {"blue-0": (obs_space, action_space)}})
     load_agent_controller(first, load_config(config, tmp_path))
-    first.save_checkpoint()
+    first.cur_iteration = 3
+    first.cumulative_timesteps = 1234
+    with torch.no_grad():
+        for parameter in first.learner.actor_critic.parameters():
+            parameter.fill_(0.25)
+    save_agent_controller(first)
     checkpoints = sorted(Path(checkpoint_folder(first)).iterdir())
     assert len(checkpoints) == 1, "one save writes one checkpoint folder"
     previous = str(checkpoints[0])
@@ -116,11 +122,13 @@ def test_a_resumed_run_reads_the_checkpoint_it_was_given_and_writes_elsewhere(tm
     load_agent_controller(resumed, load_config(config, tmp_path, resume_from=previous))
 
     assert resumed.config.subcontroller_config.checkpoint_load_folder == previous
-    assert resumed.cur_iteration == first.cur_iteration, "the run state came back from the checkpoint"
+    assert (resumed.cur_iteration, resumed.cumulative_timesteps) == (3, 1234), "the run state came back"
+    weights = list(resumed.learner.actor_critic.parameters())
+    assert weights and all(bool((parameter == 0.25).all()) for parameter in weights), "the weights came back"
     # The library continues the run it resumed: its next checkpoint lands in the
     # same run folder, next to the one it was given.
     assert checkpoint_folder(resumed) == checkpoint_folder(first)
-    resumed.save_checkpoint()
+    save_agent_controller(resumed)
     assert len(list(Path(checkpoint_folder(resumed)).iterdir())) == 2
 
 
