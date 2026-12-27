@@ -18,10 +18,11 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
-from typing import Literal, Protocol, TextIO
+from typing import Any, Literal, Protocol, TextIO
 
 from rocket_league_ai.communication.messages import Message, MessageError, decode, encode
 from rocket_league_ai.communication.protocol import ProtocolError
+from rocket_league_ai.supervisor.evaluation_bridge import EvaluationBridge
 from rocket_league_ai.supervisor.worker_bridge import WorkerBridge
 
 
@@ -168,8 +169,9 @@ class ProcessTransport:
             return False
         return True
 
-#: Which protocol a worker speaks: the supervisor's own, or the training worker's.
-Dialect = Literal["supervisor", "worker"]
+#: Which protocol a worker speaks: the supervisor's own, the training worker's, or an
+#: evaluation process's own event set.
+Dialect = Literal["supervisor", "worker", "evaluation"]
 
 
 class WorkerProcess:
@@ -183,7 +185,7 @@ class WorkerProcess:
         dialect: Dialect = "supervisor",
     ) -> None:
         self._transport = transport
-        self._bridge = WorkerBridge()
+        self._bridge: Any = EvaluationBridge() if dialect == "evaluation" else WorkerBridge()
         # Which protocol this worker speaks: "supervisor" is version 2, "worker"
         # is the training worker's version 1, read and written through the bridge.
         self.dialect = dialect
@@ -229,7 +231,7 @@ class WorkerProcess:
 
     def send(self, message_type: str, payload: dict | None = None, *, request_id: str | None = None) -> None:
         """Ask the worker to do something, in the dialect that worker speaks."""
-        if self.dialect == "worker":
+        if self.dialect in ("worker", "evaluation"):
             self._transport.write_line(self._bridge.command(message_type, payload, request_id))
             return
         self._transport.write_line(encode(message_type, payload, request_id))
@@ -251,7 +253,7 @@ class WorkerProcess:
             if not line:
                 continue
             try:
-                if self.dialect == "worker":
+                if self.dialect in ("worker", "evaluation"):
                     self._events.extend(decode(event) for event in self._bridge.events(line))
                 else:
                     self._events.append(decode(line))

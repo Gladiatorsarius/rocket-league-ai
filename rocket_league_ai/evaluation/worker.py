@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 from typing import Any, TextIO
@@ -107,16 +108,19 @@ class EvaluationWorker:
             )
 
         try:
-            result = run_evaluation(
-                self._config,
-                self._checkpoint,
-                experiment_root=self._experiment_root,
-                settings=self._settings,
-                environment=self._environment,
-                policy=self._policy,
-                on_episode=progress,
-                should_stop=self._cancelled.is_set,
-            )
+            from rocket_league_ai.training.output import library_output_on_stderr
+
+            with library_output_on_stderr():
+                result = run_evaluation(
+                    self._config,
+                    self._checkpoint,
+                    experiment_root=self._experiment_root,
+                    settings=self._settings,
+                    environment=self._environment,
+                    policy=self._policy,
+                    on_episode=progress,
+                    should_stop=self._cancelled.is_set,
+                )
         except EvaluationCancelled as exc:
             self._say({"type": "evaluation_cancelled", "message": str(exc)})
             return 0
@@ -188,12 +192,17 @@ def main(argv: list[str] | None = None) -> int:
         seed=arguments.seed if arguments.seed is not None else config.evaluation.seed,
     )
     root = Path(arguments.experiment_root) if arguments.experiment_root else config_path.parent
+    # The protocol needs its own descriptor. The run moves file descriptor 1 to stderr so
+    # the library's C++ printing cannot land in the stream, so hold a duplicate of the real
+    # stdout: progress written through this handle reaches the supervisor whatever the run
+    # does with fd 1.
+    protocol = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
     worker = EvaluationWorker(
         config=config,
         checkpoint=arguments.checkpoint,
         experiment_root=root,
         settings=settings,
-        output=sys.stdout,
+        output=protocol,
     )
     return run_worker(worker, sys.stdin)
 
