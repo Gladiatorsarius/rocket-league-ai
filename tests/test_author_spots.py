@@ -164,3 +164,29 @@ def test_an_empty_name_set_never_flags_every_key_as_a_typo() -> None:
     from rocket_league_ai.config.models import PPOConfig
 
     assert PPOConfig(overrides={"anything": 1}).issues(None) == []
+
+
+def test_the_written_out_trajectory_names_match_the_installed_processor() -> None:
+    from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessorConfigModel
+    from rocket_league_ai.training import ppo
+
+    assert frozenset(GAETrajectoryProcessorConfigModel.model_fields) == ppo.KNOWN_TRAJECTORY_PARAMETERS
+
+
+def test_gamma_and_lambda_reach_the_trajectory_processor_and_a_typo_is_refused() -> None:
+    from rocket_league_ai.config.models import ExperimentConfig, TrainingConfig
+    from rocket_league_ai.training import ppo
+
+    original = dict(ppo.TRAJECTORY_PROCESSOR_PARAMETERS)
+    try:
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.update({"gamma": 0.995, "lmbda": 0.9})
+        assert ppo.trajectory_processor_overrides() == {"gamma": 0.995, "lmbda": 0.9}
+        # config.json is more specific, so it wins a shared key.
+        assert ppo.trajectory_processor_overrides({"gamma": 0.99})["gamma"] == 0.99
+        assert ppo.trajectory_parameter_problems() == []
+
+        config = ExperimentConfig(name="x", training=TrainingConfig(trajectory={"gammaa": 0.99}))
+        assert any("gammaa" in problem for problem in config.issues())
+    finally:
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.clear()
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.update(original)

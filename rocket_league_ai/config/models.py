@@ -135,6 +135,8 @@ class TrainingConfig:
     device: str = "cpu"
     seed: int | None = None
     ppo: PPOConfig = field(default_factory=PPOConfig)
+    #: Trajectory processor values: gamma, lmbda, and what shapes the returns.
+    trajectory: dict[str, Any] = field(default_factory=dict)
 
     def issues(self) -> list[str]:
         problems: list[str] = []
@@ -251,13 +253,18 @@ class ExperimentConfig:
         # The learner's own field names are read from the installed learner, so a
         # misspelled PPO key is reported wherever a config is checked, not only
         # where someone remembered to ask.
-        from rocket_league_ai.training.ppo import effective_overrides, known_parameter_names_or_none
+        from rocket_league_ai.training.ppo import (
+            effective_overrides,
+            known_parameter_names_or_none,
+            trajectory_parameter_problems,
+        )
 
         problems.extend(
             PPOConfig(overrides=effective_overrides(self.training.ppo.overrides)).issues(
                 known_parameter_names_or_none()
             )
         )
+        problems.extend(trajectory_parameter_problems(self.training.trajectory))
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:
