@@ -50,17 +50,41 @@ def ppo_overrides() -> dict[str, Any]:
     return dict(PPO_PARAMETERS)
 
 
-def known_parameter_names() -> frozenset[str]:
-    """The parameter names the installed learner accepts.
+#: The parameter names the learner accepts, from its own config model.
+#:
+#: Written out rather than imported, because importing the learner pulls torch
+#: into whichever process asks, and the interface asks on every page refresh. A
+#: test compares this set against the installed model's fields, so it cannot
+#: drift from the version that is actually installed.
+KNOWN_PARAMETERS: frozenset[str] = frozenset(
+    {
+        "advantage_standardization",
+        "batch_size",
+        "clip_range",
+        "cudnn_benchmark_mode",
+        "device",
+        "dtype",
+        "ent_coef",
+        "max_grad_norm",
+        "n_epochs",
+        "n_minibatches",
+        "optimizer_named_parameter_group_kwargs",
+    }
+)
 
-    Read from the learner's own config model, so this list cannot drift from the
-    version that is actually installed.
+
+def known_parameter_names() -> frozenset[str]:
+    """The parameter names the learner accepts, without importing it."""
+    return KNOWN_PARAMETERS
+
+
+def known_parameter_names_or_none() -> frozenset[str] | None:
+    """The names, or None when there are none, which means do not validate.
+
+    An empty set would report every key as a typo, so it is never used as a
+    validation set.
     """
-    try:
-        from rlgym_learn_algos.ppo import PPOLearnerConfigModel
-    except ImportError:  # pragma: no cover - depends on the install
-        return frozenset()
-    return frozenset(PPOLearnerConfigModel.model_fields)
+    return KNOWN_PARAMETERS or None
 
 
 def effective_overrides(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:

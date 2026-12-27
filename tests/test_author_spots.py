@@ -150,3 +150,17 @@ def test_the_effective_values_are_what_a_learner_builder_is_handed() -> None:
     finally:
         ppo.PPO_PARAMETERS.clear()
         ppo.PPO_PARAMETERS.update(original)
+
+
+def test_the_written_out_parameter_names_match_the_installed_learner() -> None:
+    """The set is written out to keep torch out of the interface; this holds it true."""
+    from rlgym_learn_algos.ppo import PPOLearnerConfigModel
+    from rocket_league_ai.training import ppo
+
+    assert frozenset(PPOLearnerConfigModel.model_fields) == ppo.KNOWN_PARAMETERS
+
+
+def test_an_empty_name_set_never_flags_every_key_as_a_typo() -> None:
+    from rocket_league_ai.config.models import PPOConfig
+
+    assert PPOConfig(overrides={"anything": 1}).issues(None) == []
