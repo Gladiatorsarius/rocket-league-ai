@@ -38,51 +38,64 @@ def _obs_tensor(obs_list: Any, *, dtype: Any, device: Any) -> Any:
     return torch.as_tensor(obs_list, dtype=dtype, device=device)
 
 
-class ModuleActor:
-    """The library's actor interface over the owner's network.
+def _adapter_classes() -> tuple[type, type]:
+    """The two adapter classes, built on the library's own ABCs.
 
-    His module returns logits for the observation it is given; everything else a
-    policy needs is here: sampling, the log-probability of a chosen action, and
-    the entropy the update uses. Logits in, logits out, with the softmax inside
-    the distribution rather than in his network.
+    They are created here rather than at module scope because they subclass
+    `torch.nn.Module`, and importing torch whenever this module is imported would
+    slow every page that never trains anything.
     """
+    import torch
+    from rlgym_learn_algos.ppo.actor_critic.actor import Actor
+    from rlgym_learn_algos.ppo.actor_critic.critic import Critic
 
-    def __init__(self, module: Any, *, dtype: Any, device: Any) -> None:
-        self.module = module
-        self._dtype = dtype
-        self._device = device
+    class ModuleActor(Actor):
+        """The library's actor interface over the owner's network.
 
-    def get_actions(self, agent_id_list: list[Any], obs_list: Any, **_kwargs: Any) -> tuple[Any, Any]:
-        torch = _torch()
-        logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
-        distribution = torch.distributions.Categorical(logits=logits)
-        actions = distribution.sample()
-        return actions, distribution.log_prob(actions)
+        His module returns logits; everything else a policy needs is here:
+        sampling, the log-probability of a chosen action, and the entropy the
+        update uses. The softmax stays inside the distribution rather than in his
+        network, which keeps the update's log-probability right.
 
-    def get_backprop_data(
-        self, agent_id_list: Sequence[Any], obs_list: Any, action_list: Any, **_kwargs: Any
-    ) -> tuple[Any, Any]:
-        torch = _torch()
-        logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
-        distribution = torch.distributions.Categorical(logits=logits)
-        actions = torch.as_tensor(action_list, device=self._device).reshape(-1).long()
-        return distribution.log_prob(actions), distribution.entropy().mean()
+        It is a real module holding his module, so the learner's parameter vector
+        and gradient clipping see his weights, and a checkpoint's state dict
+        contains them.
+        """
 
+        def __init__(self, module: Any, *, dtype: Any, device: Any) -> None:
+            super().__init__()
+            self.module = module.to(device=device, dtype=dtype)
+            self._dtype = dtype
+            self._device = device
 
-class ModuleCritic:
-    """The library's critic interface over the owner's network."""
+        def get_actions(self, agent_id_list: list[Any], obs_list: Any, **_kwargs: Any) -> tuple[Any, Any]:
+            logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
+            distribution = torch.distributions.Categorical(logits=logits)
+            actions = distribution.sample()
+            return actions, distribution.log_prob(actions)
 
-    def __init__(self, module: Any, *, dtype: Any, device: Any) -> None:
-        self.module = module
-        self._dtype = dtype
-        self._device = device
+        def get_backprop_data(
+            self, agent_id_list: Sequence[Any], obs_list: Any, action_list: Any, **_kwargs: Any
+        ) -> tuple[Any, Any]:
+            logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
+            distribution = torch.distributions.Categorical(logits=logits)
+            actions = torch.as_tensor(action_list, device=self._device).reshape(-1).long()
+            return distribution.log_prob(actions), distribution.entropy().mean()
 
-    def __call__(self, agent_id_list: Sequence[Any], obs_list: Any) -> Any:
-        return self.forward(agent_id_list, obs_list)
+    class ModuleCritic(Critic):
+        """The library's critic interface over the owner's network."""
 
-    def forward(self, agent_id_list: Sequence[Any], obs_list: Any) -> Any:
-        values = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
-        return values.reshape(-1)
+        def __init__(self, module: Any, *, dtype: Any, device: Any) -> None:
+            super().__init__()
+            self.module = module.to(device=device, dtype=dtype)
+            self._dtype = dtype
+            self._device = device
+
+        def forward(self, agent_id_list: Sequence[Any], obs_list: Any) -> Any:
+            values = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
+            return values.reshape(-1)
+
+    return ModuleActor, ModuleCritic
 
 
 def selected_networks(config: ExperimentConfig) -> tuple[NetworkEntry, NetworkEntry]:
@@ -91,7 +104,8 @@ def selected_networks(config: ExperimentConfig) -> tuple[NetworkEntry, NetworkEn
     if not entries:
         raise LearnerError(
             "no network is registered; write build_actor and build_critic in "
-            "rocket_league_ai/ai/networks.py, which is where the owner's networks go"
+            "rocket_league_ai/ai/networks.py, the file searched by default. "
+            f"The search paths are {', '.join(config.networks.search_paths) or 'empty'}"
         )
     chosen: list[NetworkEntry] = []
     for role, wanted in (("actor", config.networks.actor), ("critic", config.networks.critic)):
@@ -121,6 +135,7 @@ def build_actor_critic_factory(config: ExperimentConfig) -> Callable[..., Any]:
     def factory(obs_space: Any, action_space: Any, dtype: Any, device: Any, _name: str | None = None) -> Any:
         from rlgym_learn_algos.ppo.actor_critic.separate_actor_critic import SeparateActorCritic
 
+        ModuleActor, ModuleCritic = _adapter_classes()
         obs_dim = _dimension_of(obs_space)
         action_dim = _dimension_of(action_space)
         actor = ModuleActor(
@@ -129,10 +144,7 @@ def build_actor_critic_factory(config: ExperimentConfig) -> Callable[..., Any]:
         critic = ModuleCritic(
             build_network(critic_entry, obs_dim=obs_dim, action_dim=action_dim), dtype=dtype, device=device
         )
-        # The adapters implement the Actor and Critic interfaces the learner
-        # calls; they are not subclasses of its ABCs, which would mean importing
-        # torch whenever this module is imported.
-        return SeparateActorCritic(actor=actor, critic=critic, agent_controller_name=_name)  # type: ignore[arg-type]
+        return SeparateActorCritic(actor=actor, critic=critic, agent_controller_name=_name)
 
     return factory
 
@@ -165,10 +177,9 @@ def build_optimizers_factory(config: ExperimentConfig) -> Callable[..., list[Any
         for role, component in (("actor", actor_critic.actor), ("critic", actor_critic.critic)):
             settings = dict(groups.get(role, {}))
             learning_rate = settings.pop("lr", 3e-4)
-            # The component is the adapter; the parameters belong to the owner's
-            # module inside it.
-            module = getattr(component, "module", component)
-            built.append(torch.optim.Adam(module.parameters(), lr=learning_rate, **settings))
+            # Adam, because that is what this library's own examples use; the only
+            # thing the owner's file chooses is the rate.
+            built.append(torch.optim.Adam(component.parameters(), lr=learning_rate, **settings))
         return built
 
     return factory

@@ -111,3 +111,26 @@ def test_a_choice_between_two_actors_is_refused_until_the_experiment_picks_one(t
     actor, critic = selected_networks(config)
     assert actor.module_name == "a"
     assert critic.module_name == "a"
+
+
+def test_the_adapters_are_real_modules_so_the_learner_sees_the_weights(tmp_path) -> None:
+    """The parameter vector, gradient clipping and checkpoints all need this."""
+    write_networks(tmp_path)
+    actor_critic = build_actor_critic_factory(config_for(tmp_path))(92, 90, torch.float32, torch.device("cpu"), "t")
+
+    assert actor_critic.get_actor_parameter_vector().numel() > 0
+    assert actor_critic.get_critic_parameter_vector().numel() > 0
+
+    assert actor_critic.state_dict(), "a checkpoint of this actor-critic would hold no weights"
+    assert len(list(actor_critic.parameters())) > 0
+
+
+def test_the_dtype_and_device_are_applied_to_his_modules(tmp_path) -> None:
+    write_networks(tmp_path)
+    actor_critic = build_actor_critic_factory(config_for(tmp_path))(92, 90, torch.float64, torch.device("cpu"), "t")
+
+    assert all(parameter.dtype is torch.float64 for parameter in actor_critic.parameters())
+
+    actions, log_probs = actor_critic.get_actions(["blue-0"], [[0.0] * 92])
+    assert log_probs.dtype is torch.float64
+    assert len(list(actions)) == 1
