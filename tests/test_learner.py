@@ -176,3 +176,45 @@ def test_the_adapter_classes_are_built_once() -> None:
     from rocket_league_ai.training.learner import _adapter_classes
 
     assert _adapter_classes() is _adapter_classes()
+
+
+def test_the_trajectory_values_reach_the_library_model() -> None:
+    from rocket_league_ai.config.models import TrainingConfig
+    from rocket_league_ai.training import ppo
+    from rocket_league_ai.training.learner import trajectory_processor_config
+
+    original = dict(ppo.TRAJECTORY_PROCESSOR_PARAMETERS)
+    try:
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.update({"gamma": 0.995, "lmbda": 0.9})
+        config = ExperimentConfig(name="t", training=TrainingConfig(trajectory={"gamma": 0.99}))
+
+        built = trajectory_processor_config(config)
+
+        assert built.gamma == 0.99  # config.json wins the shared key
+        assert built.lmbda == 0.9  # the file's value still applies
+    finally:
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.clear()
+        ppo.TRAJECTORY_PROCESSOR_PARAMETERS.update(original)
+
+
+def test_the_controller_config_carries_his_values() -> None:
+    from rocket_league_ai.training import ppo
+    from rocket_league_ai.training.learner import build_agent_controller_config
+
+    original = dict(ppo.PPO_PARAMETERS)
+    try:
+        ppo.PPO_PARAMETERS["clip_range"] = 0.15
+        built = build_agent_controller_config(ExperimentConfig(name="test"))
+
+        assert built.learner_config.clip_range == 0.15
+        assert built.run_name == "test"
+    finally:
+        ppo.PPO_PARAMETERS.clear()
+        ppo.PPO_PARAMETERS.update(original)
+
+
+def test_the_buffer_and_metrics_logger_build() -> None:
+    from rocket_league_ai.training.learner import build_experience_buffer, build_metrics_logger
+
+    assert build_experience_buffer() is not None
+    assert build_metrics_logger() is not None
