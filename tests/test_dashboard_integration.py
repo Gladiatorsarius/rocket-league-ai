@@ -321,9 +321,8 @@ def test_dashboard_controls_refresh_and_navigation(qapp, make_window):
     window.show_page("Dashboard")
     dashboard.open_logs_button.click()
     assert window.current_page_name == "Logs and Diagnostics"
-    assert "Not implemented in this milestone" in "\n".join(
-        visible_label_texts(window.placeholder_pages["Logs and Diagnostics"])
-    )
+    assert window.logs_page.isVisible()
+    assert "Logs and Diagnostics" not in window.placeholder_pages
 
     window.nav_buttons["Dashboard"].click()
     assert window.current_page_name == "Dashboard"

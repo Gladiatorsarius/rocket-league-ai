@@ -395,6 +395,15 @@ QComboBox QAbstractItemView {
     selection-background-color: $table_selection_bg;
     selection-color: $table_selection_text;
 }
+QPlainTextEdit {
+    background-color: $table_bg;
+    color: $table_text;
+    border: 1px solid $card_border;
+    border-radius: 7px;
+    padding: 6px;
+    selection-background-color: $table_selection_bg;
+    selection-color: $table_selection_text;
+}
 QToolTip {
     background-color: $tooltip_bg;
     color: $tooltip_text;
