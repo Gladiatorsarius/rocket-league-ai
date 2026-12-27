@@ -43,6 +43,12 @@ from rocket_league_ai.training.process_source import WorkerProcessSource
 ALL_COMMANDS = frozenset({"start", "pause", "resume", "stop"})
 VIEWER_PAGE = "Simulation Viewer / RLViser"
 
+#: Sidebar labels for pages whose full name does not fit the sidebar at the minimum
+#: window width. The full name stays the page key everywhere else.
+NAV_LABELS = {
+    "Simulation Viewer / RLViser": "Simulation Viewer",
+}
+
 PAGE_NAMES = (
     "Dashboard",
     "Training",
@@ -183,7 +189,8 @@ class MainWindow(QMainWindow):
         button_group = QButtonGroup(self)
         button_group.setExclusive(True)
         for name in PAGE_NAMES:
-            button = QPushButton(name)
+            button = QPushButton(NAV_LABELS.get(name, name))
+            button.setToolTip(name)
             button.setObjectName("navButton")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -193,13 +200,6 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
-        footer = QLabel(
-            "Milestone 3 · Training, Rewards, Models, Checkpoints, Analytics,\n"
-            "Evaluation, Experiments, Configuration, Logs"
-        )
-        footer.setObjectName("sidebarFooter")
-        footer.setWordWrap(True)
-        layout.addWidget(footer)
         return sidebar
 
     def _build_placeholder_page(self, name: str) -> QWidget:
