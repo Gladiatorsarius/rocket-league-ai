@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 
+import pytest
 from rocket_league_ai.communication.messages import decode, encode
+from rocket_league_ai.supervisor.supervisor import Supervisor
 from rocket_league_ai.training.service import TrainerService
 from rocket_league_ai.training.trainer import (
     CheckpointRef,
@@ -197,3 +199,26 @@ def test_an_explicit_save_without_a_writer_is_an_error_not_a_warning() -> None:
     errors = [event.payload for event in events if event.type == "error"]
     assert errors and "checkpointing is not configured" in errors[0]["message"]
     assert not [event for event in events if event.type == "checkpoint_saved"]
+
+
+def test_the_backend_is_closed_however_the_loop_ends() -> None:
+    service, _write, trainer = build(target=1)
+    backend = trainer._backend
+
+    feed(service, encode("start_training"))
+
+    assert backend.closed is True
+
+
+def test_a_failing_stop_does_not_replace_the_exception_that_ended_the_body() -> None:
+    from rocket_league_ai.supervisor.supervisor import run_supervised
+
+    class BadStop(Supervisor):
+        def stop_all(self) -> None:
+            raise RuntimeError("cannot stop")
+
+    def body() -> int:
+        raise ValueError("the real problem")
+
+    with pytest.raises(ValueError, match="the real problem"):
+        run_supervised(BadStop(), body)

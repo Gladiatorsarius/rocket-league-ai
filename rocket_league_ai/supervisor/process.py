@@ -114,27 +114,49 @@ class ProcessTransport:
             # Already gone, which is the outcome the caller wanted.
             return
 
-    def terminate(self) -> None:
-        """Stop the worker, and on POSIX its whole session with it.
+    def close_input(self) -> None:
+        """Close the worker's stdin, which is how it is asked to stop.
 
-        A training worker spawns the environment processes, so stopping only the
-        worker would leave them behind. On Windows there is no process group to
-        signal from here, so the worker itself is stopped and its own shutdown
-        takes its children with it.
+        The worker reads commands from stdin. Closing it gives the worker an
+        EOF, and it stops its run, saves, closes its environments and exits on
+        its own terms, which is the only way its children are cleaned up.
+        """
+        stream = self._process.stdin
+        if stream is None or stream.closed:
+            return
+        try:
+            stream.close()
+        except OSError:
+            return
+
+    def terminate(self, timeout: float = 5.0) -> None:
+        """Stop the worker: ask first, then insist.
+
+        Closing stdin is the ask, and it works on every platform because the
+        worker's own shutdown is what takes its environment processes with it.
+        Only if the worker does not go in time is it signalled, and on Windows
+        that is TerminateProcess, which runs no shutdown at all - so a worker
+        that has to be killed there does leave its children behind.
         """
         if self._process.poll() is not None:
             return
+        self.close_input()
+        if self._wait_for_exit(timeout):
+            return
         if os.name == "nt" or not hasattr(os, "killpg"):
             self._process.terminate()
-            self._wait_for_exit()
+            if self._wait_for_exit(timeout):
+                return
+            self._process.kill()
+            self._wait_for_exit(timeout)
             return
         self._signal_group(signal.SIGTERM)
-        if self._wait_for_exit():
+        if self._wait_for_exit(timeout):
             return
         self._signal_group(signal.SIGKILL)
         # A process that ignores SIGKILL is out of our hands; poll() keeps
         # reporting it as running rather than this pretending it stopped.
-        self._wait_for_exit()
+        self._wait_for_exit(timeout)
 
     def _wait_for_exit(self, timeout: float = 5.0) -> bool:
         """Wait for the worker to go. True when it did, False when it did not."""
@@ -143,7 +165,6 @@ class ProcessTransport:
         except subprocess.TimeoutExpired:
             return False
         return True
-
 
 class WorkerProcess:
     """One worker: what it said, what state it is in, and how to stop it."""

@@ -13,6 +13,7 @@ environments nobody can see or stop.
 
 from __future__ import annotations
 
+import contextlib
 import signal
 from collections.abc import Callable, Sequence
 from types import FrameType
@@ -128,4 +129,6 @@ def run_supervised(supervisor: Supervisor, body: Callable[[], int]) -> int:
     except KeyboardInterrupt:
         return 130
     finally:
-        supervisor.stop_all()
+        # A failed stop must not replace the reason we are here.
+        with contextlib.suppress(Exception):
+            supervisor.stop_all()

@@ -13,6 +13,7 @@ class FakeTransport:
         self._lines = list(lines or [])
         self._exit_code = exit_code
         self.terminated = False
+        self.input_closed = False
 
     def write_line(self, line: str) -> None:
         if self._exit_code is not None:
@@ -25,6 +26,9 @@ class FakeTransport:
 
     def poll(self) -> int | None:
         return self._exit_code
+
+    def close_input(self) -> None:
+        self.input_closed = True
 
     def terminate(self) -> None:
         self.terminated = True
