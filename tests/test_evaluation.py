@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import random
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from rocket_league_ai.evaluation.results import (
@@ -12,7 +15,8 @@ from rocket_league_ai.evaluation.results import (
     EvaluationSummary,
     ResultStore,
     evaluate,
-    summarise,
+    library_versions,
+    utc_now,
 )
 
 
@@ -45,6 +49,51 @@ class CountingEnvironment:
         self.closed = True
 
 
+class OpposedEnvironment:
+    """A 1v1 game the policy plays for blue only, with a goal on the last step.
+
+    The orange car is driven by nothing; its reward is there so a test can prove the
+    learner's return does not include it.
+    """
+
+    def __init__(self, *, scoring_team: int | None = 0, length: int = 2) -> None:
+        self.scoring_team = scoring_team
+        self.length = length
+        self.steps = 0
+        self.state = self._fresh_state()
+
+    def _fresh_state(self):
+        return SimpleNamespace(
+            goal_scored=False,
+            scoring_team=None,
+            cars={
+                "blue-0": SimpleNamespace(team_num=0),
+                "orange-0": SimpleNamespace(team_num=1),
+            },
+        )
+
+    def reset(self):
+        self.steps = 0
+        self.state = self._fresh_state()
+        return {"blue-0": [0.0, 0.0]}
+
+    def step(self, actions):
+        self.steps += 1
+        done = self.steps >= self.length
+        if done and self.scoring_team is not None:
+            self.state.goal_scored = True
+            self.state.scoring_team = self.scoring_team
+        return (
+            {"blue-0": [0.0, 0.0]},
+            {"blue-0": 1.0, "orange-0": 100.0},
+            {"blue-0": done},
+            {"blue-0": False},
+        )
+
+    def close(self) -> None:
+        pass
+
+
 class FixedPolicy:
     def __init__(self, action: int = 0) -> None:
         self.action = action
@@ -56,9 +105,21 @@ class FixedPolicy:
 
 
 def settings(**overrides) -> EvaluationSettings:
-    values = {"episodes": 3, "opponent": "none", "seed": 7, "team_size": 1}
+    values = {"episodes": 3, "seed": 7}
     values.update(overrides)
     return EvaluationSettings(**values)
+
+
+def a_result(**overrides) -> EvaluationResult:
+    values = {
+        "checkpoint": "ckpt-0001",
+        "experiment": "demo",
+        "settings": settings(),
+        "summary": EvaluationSummary(episodes=2, returns=(1.0, 2.0), lengths=(10, 12)),
+        "created_at": utc_now(),
+    }
+    values.update(overrides)
+    return EvaluationResult(**values)
 
 
 def test_an_evaluation_plays_the_episodes_it_was_asked_for() -> None:
@@ -78,7 +139,70 @@ def test_goals_stay_absent_when_the_environment_does_not_report_them() -> None:
     summary = evaluate(CountingEnvironment(), FixedPolicy(), settings(episodes=1))
 
     assert summary.goals_for is None
+    assert summary.goals_against is None
     assert summary.win_rate is None
+    assert summary.draw_count is None
+
+
+def test_goals_are_measured_from_what_the_environment_reports() -> None:
+    won = evaluate(OpposedEnvironment(scoring_team=0), FixedPolicy(), settings(episodes=4))
+    assert (won.goals_for, won.goals_against) == (4, 0)
+    assert won.win_rate == 1.0
+    assert won.draw_count == 0
+
+    lost = evaluate(OpposedEnvironment(scoring_team=1), FixedPolicy(), settings(episodes=4))
+    assert (lost.goals_for, lost.goals_against) == (0, 4)
+    assert lost.win_rate == 0.0
+
+    drawn = evaluate(OpposedEnvironment(scoring_team=None), FixedPolicy(), settings(episodes=4))
+    assert (drawn.goals_for, drawn.goals_against) == (0, 0)
+    assert drawn.draw_count == 4
+
+
+def test_a_self_play_episode_has_no_side_to_score_for() -> None:
+    """Both teams under the policy: goals are recorded for neither, so they stay absent."""
+
+    class SelfPlayEnvironment(OpposedEnvironment):
+        def reset(self):
+            observations = super().reset()
+            return {**observations, "orange-0": [0.0, 0.0]}
+
+    summary = evaluate(SelfPlayEnvironment(scoring_team=0), FixedPolicy(), settings(episodes=2))
+
+    assert summary.goals_for is None
+    assert summary.win_rate is None
+
+
+def test_a_reward_from_an_opponent_is_not_the_learners_return() -> None:
+    summary = evaluate(OpposedEnvironment(), FixedPolicy(), settings(episodes=2))
+
+    assert summary.returns == (2.0, 2.0), "1.0 per step for blue, never the orange 100.0"
+
+
+def test_the_seed_is_applied_and_the_callers_random_state_comes_back() -> None:
+    class RandomEnvironment(CountingEnvironment):
+        def __init__(self) -> None:
+            super().__init__(length=1)
+            self.draws: list[float] = []
+
+        def reset(self):
+            self.draws.append(random.random())
+            return super().reset()
+
+    first = RandomEnvironment()
+    evaluate(first, FixedPolicy(), settings(episodes=3, seed=99))
+    second = RandomEnvironment()
+    evaluate(second, FixedPolicy(), settings(episodes=3, seed=99))
+    other = RandomEnvironment()
+    evaluate(other, FixedPolicy(), settings(episodes=3, seed=100))
+
+    assert first.draws == second.draws, "the same seed replays the same run"
+    assert first.draws != other.draws
+
+    random.seed(4242)
+    before = random.getstate()
+    evaluate(RandomEnvironment(), FixedPolicy(), settings(episodes=1, seed=7))
+    assert random.getstate() == before, "seeding an evaluation does not disturb the caller"
 
 
 def test_an_evaluation_that_would_play_nothing_is_refused() -> None:
@@ -88,13 +212,7 @@ def test_an_evaluation_that_would_play_nothing_is_refused() -> None:
 
 def test_a_result_is_recorded_and_read_back_with_its_settings(tmp_path) -> None:
     store = ResultStore(tmp_path / "evaluations")
-    result = EvaluationResult(
-        checkpoint="ckpt-0001",
-        experiment="demo",
-        settings=settings(),
-        summary=EvaluationSummary(episodes=2, returns=(1.0, 2.0), lengths=(10, 12)),
-        created_at="2026-12-27T18:00:00",
-    )
+    result = a_result(created_at="2026-12-27T18:00:00+00:00")
 
     path = store.save(result)
 
@@ -108,17 +226,30 @@ def test_a_result_is_recorded_and_read_back_with_its_settings(tmp_path) -> None:
     assert store.for_checkpoint("other") == ()
 
 
-def test_a_result_reads_as_one_line() -> None:
-    result = EvaluationResult(
-        checkpoint="ckpt-0001",
-        experiment="demo",
-        settings=settings(),
-        summary=EvaluationSummary(episodes=2, returns=(1.0, 2.0), lengths=(10, 12)),
-        created_at="",
-    )
+def test_two_results_saved_in_the_same_moment_both_survive(tmp_path) -> None:
+    store = ResultStore(tmp_path / "evaluations")
+    moment = utc_now()
 
-    assert "ckpt-0001" in summarise(result)
-    assert "1.500" in summarise(result)
+    for _ in range(3):
+        store.save(a_result(created_at=moment))
+
+    assert len(store.paths()) == 3
+    assert len(store.results()) == 3
+
+
+def test_a_result_is_stamped_in_utc() -> None:
+    stamp = utc_now()
+    moment = datetime.fromisoformat(stamp)
+
+    assert moment.utcoffset() == timedelta(0)
+    assert stamp.endswith("+00:00")
+
+
+def test_the_library_versions_are_recorded() -> None:
+    versions = library_versions()
+
+    assert "rlgym" in versions, "the evaluation runs on rlgym, so its version is recorded"
+    assert all(value for value in versions.values())
 
 
 def test_evaluating_a_published_checkpoint_records_the_result(tmp_path) -> None:
@@ -156,9 +287,13 @@ def test_evaluating_a_published_checkpoint_records_the_result(tmp_path) -> None:
     assert result.experiment == "demo"
     assert result.summary.episodes == 2
     assert result.summary.average_return == 2.0
+    assert result.environment["team_size"] == config.environment.team_size
+    assert result.environment["spawn_opponents"] is False
+    assert result.library_versions
     stored = results_store(tmp_path).for_checkpoint("ckpt-0001")
     assert len(stored) == 1
     assert stored[0].settings.episodes == 2
+    assert stored[0].environment == result.environment
 
 
 def test_a_checkpoint_that_does_not_exist_is_refused(tmp_path) -> None:
@@ -175,3 +310,31 @@ def test_a_checkpoint_that_does_not_exist_is_refused(tmp_path) -> None:
             environment=CountingEnvironment(),
             policy=FixedPolicy(),
         )
+
+
+def test_evaluating_against_spawned_opponents_is_refused(tmp_path) -> None:
+    from rocket_league_ai.config.models import EnvironmentConfig, ExperimentConfig
+    from rocket_league_ai.evaluation.evaluator import run_evaluation
+
+    config = ExperimentConfig(
+        name="demo", environment=EnvironmentConfig(spawn_opponents=True, team_size=1)
+    )
+
+    with pytest.raises(EvaluationError, match="spawned opponents"):
+        run_evaluation(
+            config,
+            "ckpt-0001",
+            experiment_root=tmp_path,
+            environment=CountingEnvironment(),
+            policy=FixedPolicy(),
+        )
+
+
+def test_an_opponent_the_engine_cannot_play_is_refused_not_ignored() -> None:
+    from rocket_league_ai.config.models import EvaluationConfig
+
+    assert EvaluationConfig().issues() == []
+    problems = EvaluationConfig(opponent="self-play").issues()
+
+    assert problems, "a configured opponent that nothing implements must be refused"
+    assert "not implemented" in problems[0]
