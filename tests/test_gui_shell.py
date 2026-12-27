@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from PyQt6.QtGui import QFont, QFontMetrics
+from PyQt6.QtWidgets import QLabel
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.gui.main import NAV_LABELS, PAGE_NAMES, MainWindow
 from rocket_league_ai.gui.styles.theme import STYLESHEET
@@ -51,3 +52,45 @@ def test_a_shortened_sidebar_label_keeps_the_full_page_name(window: MainWindow):
 def test_the_window_still_fits_the_minimum_size(qapp, window: MainWindow):
     assert window.minimumSizeHint().width() <= 1024
     assert window.viewer.minimumSizeHint().width() <= window.viewer.width()
+
+
+def test_the_viewer_watches_the_selected_experiment(qapp, tmp_path: Path) -> None:
+    """Without --experiment the viewer would otherwise say "No experiment open" forever."""
+    from rocket_league_ai.config.io import create_experiment_layout
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+
+    experiments_root = tmp_path / "experiments"
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    window = MainWindow(experiments_root=experiments_root)
+    window.show()
+    qapp.processEvents()
+
+    assert window.observer_service.experiment_root == (experiments_root / "baseline").resolve()
+    window.show_page("Simulation Viewer / RLViser")
+    window.refresh_viewer(quiet=True)
+    qapp.processEvents()
+    labels = [label.text() for label in window.viewer.findChildren(QLabel) if label.isVisible()]
+    assert not any("No experiment open" in text for text in labels)
+    window.close()
+
+
+def test_an_explicit_observer_service_keeps_its_own_experiment(qapp, tmp_path: Path) -> None:
+    from rocket_league_ai.config.io import create_experiment_layout
+    from rocket_league_ai.config.models import ExperimentConfig
+    from rocket_league_ai.gui.main import MainWindow
+    from rocket_league_ai.observer.service import ObserverProcessService
+
+    experiments_root = tmp_path / "experiments"
+    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    create_experiment_layout(experiments_root, ExperimentConfig(name="other"))
+    watched = experiments_root / "other"
+    window = MainWindow(
+        experiments_root=experiments_root,
+        observer_service=ObserverProcessService(experiment_root=watched),
+    )
+    window.show()
+    qapp.processEvents()
+
+    assert window.observer_service.experiment_root == watched.resolve()
+    window.close()
