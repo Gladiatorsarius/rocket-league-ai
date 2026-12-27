@@ -13,6 +13,8 @@ from collections.abc import Sequence
 
 #: The module a run is started with.
 RUN_MODULE = "rocket_league_ai.training"
+#: The module that runs a training run under the supervisor.
+WORKER_MODULE = "rocket_league_ai.training.worker"
 
 
 def run_command(
@@ -58,3 +60,36 @@ def describe(command: Sequence[str]) -> str:
     import shlex
 
     return shlex.join(command)
+
+
+def worker_command(
+    config_path: str,
+    *,
+    runs_folder: str,
+    processes: int,
+    iterations: int,
+    save_every: int | None = None,
+    python: str | None = None,
+) -> list[str]:
+    """The command line for a real run that speaks the supervisor's protocol."""
+    if processes < 1:
+        raise ValueError("processes must be at least 1")
+    if iterations < 1:
+        raise ValueError("iterations must be at least 1")
+    command = [
+        python or sys.executable,
+        "-m",
+        WORKER_MODULE,
+        "--real",
+        "--config",
+        config_path,
+        "--runs",
+        runs_folder,
+        "--processes",
+        str(processes),
+        "--target-iterations",
+        str(iterations),
+    ]
+    if save_every is not None:
+        command.extend(["--save-every", str(save_every)])
+    return command

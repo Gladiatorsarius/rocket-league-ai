@@ -98,6 +98,31 @@ class WorkerProcessSource:
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._write_commands, daemon=True).start()
 
+    @classmethod
+    def for_real_run(
+        cls,
+        config_path: str,
+        *,
+        runs_folder: str,
+        processes: int,
+        iterations: int,
+        save_every: int | None = None,
+        ready_timeout: float | None = None,
+    ) -> WorkerProcessSource:
+        """A source over a real training run, started as its own worker process."""
+        from rocket_league_ai.training.command import worker_command
+
+        return cls(
+            worker_command=worker_command(
+                config_path,
+                runs_folder=runs_folder,
+                processes=processes,
+                iterations=iterations,
+                save_every=save_every,
+            ),
+            ready_timeout=ready_timeout,
+        )
+
     @property
     def pid(self) -> int:
         return self._process.pid

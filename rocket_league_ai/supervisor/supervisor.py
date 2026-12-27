@@ -54,6 +54,29 @@ class Supervisor:
         self._workers[name] = worker
         return worker
 
+    def start_training(
+        self,
+        name: str,
+        config_path: str,
+        *,
+        runs_folder: str,
+        processes: int,
+        iterations: int,
+        save_every: int | None = None,
+        cwd: str | None = None,
+    ) -> WorkerProcess:
+        """Start a real training run as a worker under this supervisor."""
+        from rocket_league_ai.training.command import worker_command
+
+        command = worker_command(
+            config_path,
+            runs_folder=runs_folder,
+            processes=processes,
+            iterations=iterations,
+            save_every=save_every,
+        )
+        return self.start(name, command, cwd=cwd, dialect="worker")
+
     def attach(self, name: str, worker: WorkerProcess) -> None:
         """Take ownership of a worker handle, so a caller can hand one over."""
         if self._stopping:

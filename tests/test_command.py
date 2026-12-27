@@ -37,3 +37,15 @@ def test_the_command_reads_as_one_line() -> None:
     command = run_command("c.json", runs_folder="runs", processes=1, iterations=1, python="/usr/bin/python3")
 
     assert describe(command).startswith("/usr/bin/python3 -m rocket_league_ai.training")
+
+
+def test_the_worker_command_runs_the_real_run_under_the_supervisor() -> None:
+    from rocket_league_ai.training.command import worker_command
+
+    command = worker_command("config.json", runs_folder="runs", processes=2, iterations=40, save_every=5)
+
+    assert command[1:4] == ["-m", "rocket_league_ai.training.worker", "--real"]
+    assert command[command.index("--config") + 1] == "config.json"
+    assert command[command.index("--target-iterations") + 1] == "40"
+    assert command[command.index("--save-every") + 1] == "5"
+    assert "--resume" not in command
