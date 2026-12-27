@@ -244,6 +244,12 @@ def _experience_buffer_class() -> type:
             super()._load_from_checkpoint()
             self._unpin()
 
+        def clear(self) -> None:
+            # The buffer is cleared after every learn, and the library's clear
+            # builds the three tensor buffers again, pinned.
+            super().clear()
+            self._unpin()
+
         def _unpin(self) -> None:
             for name in ("log_probs", "values", "advantages"):
                 buffer = getattr(self, name, None)
