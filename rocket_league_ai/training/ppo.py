@@ -1,0 +1,115 @@
+"""Where you write the PPO parameter values.
+
+This file is yours. It is empty on purpose: with nothing set here the trainer
+uses the installed learner's own defaults, which are the ones its author chose,
+rather than values invented by this app.
+
+Set only what you want to change, by its name in the learner's config model:
+
+    PPO_PARAMETERS = {
+        "n_epochs": 10,
+        "batch_size": 2048,
+        "n_minibatches": 32,
+        "ent_coef": 0.01,
+        "clip_range": 0.2,
+        "max_grad_norm": 0.5,
+        "advantage_standardization": True,
+        "device": "cuda",
+        "optimizer_named_parameter_group_kwargs": {
+            "actor": {"lr": 3e-4},
+            "critic": {"lr": 1e-3},
+        },
+    }
+
+A key the learner does not know is refused by name, so a typo cannot quietly do
+nothing. An empty dict is a valid setting and means the library's defaults,
+which is what this file ships with.
+
+Where the values go: `training.ppo.effective_overrides(config.ppo.overrides)`
+merges this dict with what the experiment sets in `config.json` and hands the
+result to the learner. When both name the same key, config.json wins, because an
+experiment naming a value is being specific about that experiment; a key only
+this file sets still applies, so writing here is enough on its own.
+
+A name the learner does not know is reported by `parameter_problems()` with the
+name in it, so a typo shows up instead of doing nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rocket_league_ai.config.models import PPOConfig
+
+#: PPO parameter values, by the learner's own names. Empty means library defaults.
+PPO_PARAMETERS: dict[str, Any] = {}
+
+
+def ppo_overrides() -> dict[str, Any]:
+    """The values to apply over the learner's defaults. Empty is valid."""
+    return dict(PPO_PARAMETERS)
+
+
+#: The parameter names the learner accepts, from its own config model.
+#:
+#: Written out rather than imported, because importing the learner pulls torch
+#: into whichever process asks, and the interface asks on every page refresh. A
+#: test compares this set against the installed model's fields, so it cannot
+#: drift from the version that is actually installed.
+KNOWN_PARAMETERS: frozenset[str] = frozenset(
+    {
+        "advantage_standardization",
+        "batch_size",
+        "clip_range",
+        "cudnn_benchmark_mode",
+        "device",
+        "dtype",
+        "ent_coef",
+        "max_grad_norm",
+        "n_epochs",
+        "n_minibatches",
+        "optimizer_named_parameter_group_kwargs",
+    }
+)
+
+
+def known_parameter_names() -> frozenset[str]:
+    """The parameter names the learner accepts, without importing it."""
+    return KNOWN_PARAMETERS
+
+
+def known_parameter_names_or_none() -> frozenset[str] | None:
+    """The names, or None when there are none, which means do not validate.
+
+    An empty set would report every key as a typo, so it is never used as a
+    validation set.
+    """
+    return KNOWN_PARAMETERS or None
+
+
+def effective_overrides(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The values that reach the learner, with config.json winning a shared key.
+
+    An experiment that names a value in config.json is being specific about that
+    experiment, so it beats the value in this file. Anything only this file sets
+    still applies, which is why writing here is enough on its own.
+    """
+    merged = dict(PPO_PARAMETERS)
+    merged.update(config_overrides or {})
+    return merged
+
+
+def parameter_problems(config_overrides: dict[str, Any] | None = None) -> list[str]:
+    """Report a parameter name the learner does not know, by name."""
+    return PPOConfig(overrides=effective_overrides(config_overrides)).issues(known_parameter_names())
+
+
+def learner_parameters(config_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The parameter values to build the learner with.
+
+    This is the one call a learner builder needs: the file's values with the
+    experiment's applied over them, and nothing else in the app holds a second
+    copy. `ExperimentConfig.issues()` reports a name in this dict that the
+    learner would not accept, so the builder never has to guess.
+    """
+    return effective_overrides(config_overrides)

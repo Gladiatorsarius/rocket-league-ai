@@ -51,7 +51,12 @@ def test_discovered_networks_are_listed(qapp, experiments_root: Path):
 
 
 def test_no_search_paths_is_an_honest_empty_state(qapp, experiments_root: Path):
-    create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    # The default now points at the package's own ai directory, so this test
+    # states the empty case explicitly rather than relying on the default.
+    create_experiment_layout(
+        experiments_root,
+        ExperimentConfig(name="baseline", networks=NetworkConfig(search_paths=())),
+    )
     page = ModelsPage(ExperimentRepository(experiments_root))
     page.show()
     qapp.processEvents()

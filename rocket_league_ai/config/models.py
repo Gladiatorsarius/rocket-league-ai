@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 DEVICES = ("cpu", "cuda")
@@ -60,10 +61,20 @@ class RewardComponentConfig:
         return problems
 
 
+def package_search_path(directory: str) -> tuple[str, ...]:
+    """The package directory a discovery search defaults to.
+
+    Resolved from this file, not from the working directory, so the default
+    works whether the app is started from the repository or from anywhere else.
+    """
+    return (str(Path(__file__).resolve().parent.parent / directory),)
+
+
 @dataclass(frozen=True)
 class RewardConfig:
     components: tuple[RewardComponentConfig, ...] = ()
-    search_paths: tuple[str, ...] = ()
+    #: Defaults to `rocket_league_ai/rewards`, where the owner writes components.
+    search_paths: tuple[str, ...] = field(default_factory=lambda: package_search_path("rewards"))
 
     def enabled_components(self) -> tuple[RewardComponentConfig, ...]:
         return tuple(component for component in self.components if component.enabled)
@@ -85,7 +96,8 @@ class NetworkConfig:
 
     actor: str | None = None
     critic: str | None = None
-    search_paths: tuple[str, ...] = ()
+    #: Defaults to `rocket_league_ai/ai`, where the owner writes the networks.
+    search_paths: tuple[str, ...] = field(default_factory=lambda: package_search_path("ai"))
 
     def issues(self) -> list[str]:
         problems: list[str] = []
@@ -236,6 +248,16 @@ class ExperimentConfig:
         problems.extend(self.evaluation.issues())
         problems.extend(self.observer.issues())
         problems.extend(self.rlbot.issues())
+        # The learner's own field names are read from the installed learner, so a
+        # misspelled PPO key is reported wherever a config is checked, not only
+        # where someone remembered to ask.
+        from rocket_league_ai.training.ppo import effective_overrides, known_parameter_names_or_none
+
+        problems.extend(
+            PPOConfig(overrides=effective_overrides(self.training.ppo.overrides)).issues(
+                known_parameter_names_or_none()
+            )
+        )
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:
