@@ -177,6 +177,9 @@ QScrollArea {
     background: transparent;
     border: none;
 }
+QWidget#pageRoot {
+    background-color: $bg;
+}
 QWidget#dashboardContent {
     background: transparent;
 }

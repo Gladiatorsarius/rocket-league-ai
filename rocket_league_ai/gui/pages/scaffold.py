@@ -29,6 +29,10 @@ class PageScaffold(QWidget):
 
     def __init__(self, title: str, subtitle: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        # The page paints its own background, so it reads correctly on its own as
+        # well as inside the main window: a screenshot or a page shown by a test
+        # would otherwise be light grey behind the page's own light title.
+        self.setObjectName("pageRoot")
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 14)
         root.setSpacing(12)
