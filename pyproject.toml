@@ -11,6 +11,8 @@ dependencies = [
     "rlgym-learn-algos>=0.4.2",
     "rlgym-rocket-league[all]>=2.0.1",
     "rlviser-py>=0.6.13",
+    # RLBot's own bot-config loader imports pkg_resources, which setuptools dropped in 81.
+    "setuptools<81",
 ]
 
 [dependency-groups]

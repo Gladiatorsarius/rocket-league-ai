@@ -18,6 +18,7 @@ from rocket_league_ai.dashboard.models import (
     TrainingStatus,
 )
 from rocket_league_ai.gui.main import PAGE_NAMES, MainWindow
+from rocket_league_ai.gui.pages.rlbot import RLBotPage
 
 
 @pytest.fixture
@@ -610,7 +611,9 @@ def test_the_window_builds_every_page_in_nav_order(qapp, make_window):
 
     # Only the lane that has not landed yet is still a placeholder; the viewer is
     # a real page and sits at its own slot.
-    assert set(window.placeholder_pages) == {"Play vs AI / RLBot"}
+    # Every page in the sidebar is a real page now, so none is a placeholder.
+    assert set(window.placeholder_pages) == set()
+    assert isinstance(window.rlbot_page, RLBotPage)
     viewer_index = PAGE_NAMES.index("Simulation Viewer / RLViser")
     assert window.pages_stack.widget(viewer_index) is window.viewer
     assert "Simulation Viewer / RLViser" not in window.placeholder_pages

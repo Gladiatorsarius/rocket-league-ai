@@ -335,6 +335,46 @@ def placement_warning(config: ExperimentConfig, packet: Any, index: int) -> str 
     return None
 
 
+#: The bot configuration this project ships, relative to the repository root.
+BOT_CONFIG_PATH = Path("bot") / "rlbot.toml"
+
+
+def bot_config_check(bot_config: str | Path | None = None) -> Diagnostic:
+    """Parse the shipped bot config with RLBot's own loader, or say why it cannot."""
+    path = Path(bot_config) if bot_config is not None else Path.cwd() / BOT_CONFIG_PATH
+    if not path.is_file():
+        return Diagnostic(
+            name="bot config",
+            ok=False,
+            message=f"{path} does not exist",
+            hint="the bot config is bot/rlbot.toml in the project",
+        )
+    try:
+        from rlbot.parsing.bot_config_bundle import get_bot_config_bundle
+    except ImportError as exc:
+        # RLBot's loader imports pkg_resources, which newer setuptools no longer ships.
+        return Diagnostic(
+            name="bot config",
+            ok=False,
+            message=f"RLBot's config loader could not be imported: {exc}",
+            hint="install setuptools<81 so RLBot's loader finds pkg_resources, then refresh",
+        )
+    try:
+        bundle = get_bot_config_bundle(str(path))
+    except Exception as exc:  # RLBot raises its own errors for a malformed config
+        return Diagnostic(
+            name="bot config",
+            ok=False,
+            message=f"{path} does not load: {exc}",
+            hint="fix the [Locations] section: name, python_file and looks_config are required",
+        )
+    return Diagnostic(
+        name="bot config",
+        ok=True,
+        message=f"{path.name} loads: {bundle.name}, python_file {Path(bundle.python_file).name}",
+    )
+
+
 def diagnose(
     config: ExperimentConfig | None = None,
     experiment_dir: str | Path | None = None,
@@ -342,6 +382,7 @@ def diagnose(
 ) -> tuple[Diagnostic, ...]:
     """The checks worth running before a match: RLBot, the checkpoint, the spaces."""
     checks: list[Diagnostic] = []
+    checks.append(bot_config_check())
     status = rlbot_status()
     checks.append(
         Diagnostic(
