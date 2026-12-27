@@ -338,3 +338,38 @@ def test_an_opponent_the_engine_cannot_play_is_refused_not_ignored() -> None:
 
     assert problems, "a configured opponent that nothing implements must be refused"
     assert "not implemented" in problems[0]
+
+
+def test_a_result_can_be_marked_as_the_best_one(tmp_path) -> None:
+    """The mark is a person's choice, so it is recorded next to the results, not scored."""
+    store = ResultStore(tmp_path / "evaluations")
+    first = store.save(a_result(checkpoint="ckpt-0001", created_at="2026-12-27T10:00:00+00:00"))
+    second = store.save(a_result(checkpoint="ckpt-0002", created_at="2026-12-27T11:00:00+00:00"))
+
+    assert store.best() is None
+    store.mark_best(first)
+    assert store.best() == first
+    assert len(store.results()) == 2, "the marker is not a result of its own"
+    assert [result.checkpoint for _, result in store.entries()] == ["ckpt-0002", "ckpt-0001"]
+
+    store.mark_best(second)
+    assert store.best() == second
+    store.clear_best()
+    assert store.best() is None
+    assert len(store.paths()) == 2, "clearing the mark keeps the results"
+
+
+def test_marking_something_that_is_not_a_result_is_refused(tmp_path) -> None:
+    store = ResultStore(tmp_path / "evaluations")
+
+    with pytest.raises(EvaluationError, match="not a recorded evaluation result"):
+        store.mark_best(tmp_path / "nope.json")
+
+
+def test_a_best_marker_for_a_deleted_result_reads_as_no_mark(tmp_path) -> None:
+    store = ResultStore(tmp_path / "evaluations")
+    path = store.save(a_result())
+    store.mark_best(path)
+    path.unlink()
+
+    assert store.best() is None

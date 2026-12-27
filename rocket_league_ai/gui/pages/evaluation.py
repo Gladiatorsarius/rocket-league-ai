@@ -11,6 +11,8 @@ Training metrics are never shown here as an evaluation result.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -44,6 +46,7 @@ from rocket_league_ai.training.metrics import EVALUATION
 _METRIC_COLUMNS = ("Metric", "Points", "First", "Last", "Minimum", "Maximum", "Mean")
 _RESULT_COLUMNS = (
     "Checkpoint",
+    "Best",
     "Episodes",
     "Win rate",
     "Goals for",
@@ -81,7 +84,8 @@ class EvaluationPage(PageScaffold):
         self.checkpoint_service = CheckpointService(self.repository.root)
         self.view = MetricsView()
         self.progress = EvaluationProgress()
-        self.results: tuple[EvaluationResult, ...] = ()
+        self.results: tuple[tuple[Path, EvaluationResult], ...] = ()
+        self.best_path: Path | None = None
 
         self.selector_card, selector_layout = card(
             "Experiment",
@@ -287,6 +291,20 @@ class EvaluationPage(PageScaffold):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.results_table)
 
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.mark_best_button = QPushButton("Mark best")
+        self.mark_best_button.setToolTip(
+            "Record this result as the best one for the experiment. It is your choice, not a score."
+        )
+        self.mark_best_button.clicked.connect(self._on_mark_best)
+        self.clear_best_button = QPushButton("Clear best")
+        self.clear_best_button.clicked.connect(self._on_clear_best)
+        buttons.addWidget(self.mark_best_button)
+        buttons.addWidget(self.clear_best_button)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+
         self.results_label = QLabel("")
         self.results_label.setObjectName("detailCaption")
         self.results_label.setWordWrap(True)
@@ -295,13 +313,22 @@ class EvaluationPage(PageScaffold):
 
     def refresh_results(self) -> None:
         entry = self.selector.current_entry
-        self.results = () if entry is None else self.evaluation_service.results(entry.root)
+        if entry is None:
+            self.results = ()
+            self.best_path = None
+        else:
+            self.results = self.evaluation_service.entries(entry.root)
+            self.best_path = self.evaluation_service.best(entry.root)
         self.results_table.setRowCount(len(self.results))
-        for row, result in enumerate(self.results):
-            for column, value in enumerate(_result_values(result)):
+        for row, (path, result) in enumerate(self.results):
+            values = _result_values(result)
+            values = (values[0], "best" if path == self.best_path else "", *values[1:])
+            for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self.results_table.setItem(row, column, item)
+        self.mark_best_button.setEnabled(bool(self.results))
+        self.clear_best_button.setEnabled(self.best_path is not None)
         if entry is None:
             self.results_label.setText("No experiment selected.")
         elif not self.results:
@@ -314,6 +341,32 @@ class EvaluationPage(PageScaffold):
                 f"{len(self.results)} recorded evaluation{'s' if len(self.results) != 1 else ''}. "
                 "Small numbers of episodes are not evidence of model quality."
             )
+
+    def _selected_result_path(self) -> Path | None:
+        row = self.results_table.currentRow()
+        if 0 <= row < len(self.results):
+            return self.results[row][0]
+        return None
+
+    def _on_mark_best(self) -> None:
+        entry = self.selector.current_entry
+        path = self._selected_result_path()
+        if entry is None or path is None:
+            self.show_error("Select a recorded result first.")
+            return
+        try:
+            self.evaluation_service.mark_best(entry.root, path)
+        except EvaluationServiceError as exc:
+            self.show_error(str(exc))
+            return
+        self.refresh_results()
+
+    def _on_clear_best(self) -> None:
+        entry = self.selector.current_entry
+        if entry is None:
+            return
+        self.evaluation_service.clear_best(entry.root)
+        self.refresh_results()
 
     # -- the recorded metric series --------------------------------------
 
@@ -381,6 +434,7 @@ class EvaluationPage(PageScaffold):
             self.view = MetricsView()
             self.path_label.setText("No experiment selected.")
             self.results = ()
+            self.best_path = None
             self.results_table.setRowCount(0)
             self.results_label.setText("No experiment selected.")
             self._fill_table()

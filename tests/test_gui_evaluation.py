@@ -190,3 +190,62 @@ def test_the_episode_count_lives_in_the_label_not_on_the_bar() -> None:
     )
 
     assert "8 of 400 episodes played" in text
+
+
+def test_the_page_marks_and_clears_the_best_result(qapp, experiments_root: Path) -> None:
+    """The mark is the person's choice: the page records it and shows which row has it."""
+    from rocket_league_ai.evaluation.results import (
+        EvaluationResult,
+        EvaluationSettings,
+        EvaluationSummary,
+        ResultStore,
+    )
+
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    store = ResultStore(paths["root"] / "evaluations")
+    older = store.save(
+        EvaluationResult(
+            checkpoint="ckpt-0001",
+            experiment="baseline",
+            settings=EvaluationSettings(episodes=2),
+            summary=EvaluationSummary(episodes=2, returns=(1.0, 1.0), lengths=(3, 3)),
+            created_at="2026-12-27T10:00:00+00:00",
+        )
+    )
+    newer = store.save(
+        EvaluationResult(
+            checkpoint="ckpt-0002",
+            experiment="baseline",
+            settings=EvaluationSettings(episodes=2),
+            summary=EvaluationSummary(episodes=2, returns=(2.0, 2.0), lengths=(3, 3)),
+            created_at="2026-12-27T11:00:00+00:00",
+        )
+    )
+
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+    page.selector.combo.setCurrentText("baseline")
+    qapp.processEvents()
+
+    assert page.results_table.rowCount() == 2
+    assert not page.clear_best_button.isEnabled(), "nothing is marked yet"
+
+    # the newest result is the first row
+    page.results_table.selectRow(0)
+    page._on_mark_best()
+    qapp.processEvents()
+
+    assert page.results_table.item(0, 1).text() == "best"
+    assert page.results_table.item(1, 1).text() == ""
+    assert store.best() == newer
+    assert page.clear_best_button.isEnabled()
+
+    page._on_clear_best()
+    qapp.processEvents()
+
+    assert store.best() is None
+    assert page.results_table.item(0, 1).text() == ""
+    assert older.is_file() and newer.is_file(), "clearing the mark keeps both results"
+    assert len(store.paths()) == 2
+    page.close()
