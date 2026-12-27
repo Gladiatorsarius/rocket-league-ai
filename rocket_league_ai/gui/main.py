@@ -33,6 +33,7 @@ from rocket_league_ai.gui.pages.experiments import ExperimentsPage
 from rocket_league_ai.gui.pages.logs import LogsPage
 from rocket_league_ai.gui.pages.models import ModelsPage
 from rocket_league_ai.gui.pages.rewards import RewardsPage
+from rocket_league_ai.gui.pages.rlbot import RLBotPage
 from rocket_league_ai.gui.pages.training import TrainingPage
 from rocket_league_ai.gui.pages.viewer import ViewerPage
 from rocket_league_ai.gui.services import ExperimentRepository, LogService
@@ -133,6 +134,7 @@ class MainWindow(QMainWindow):
         self.analytics_page = AnalyticsPage(repository)
         self.checkpoints_page = CheckpointsPage(repository)
         self.evaluation_page = EvaluationPage(repository)
+        self.rlbot_page = RLBotPage(repository)
         implemented: dict[str, QWidget] = {
             "Training": self.training_page,
             "Analytics": self.analytics_page,
@@ -142,6 +144,7 @@ class MainWindow(QMainWindow):
             "Models / Networks": self.models_page,
             "Experiments": self.experiments_page,
             "Configuration": self.configuration_page,
+            "Play vs AI / RLBot": self.rlbot_page,
             "Logs and Diagnostics": self.logs_page,
         }
 

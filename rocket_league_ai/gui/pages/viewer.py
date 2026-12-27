@@ -85,6 +85,10 @@ class ViewerPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        # The page paints its own background and takes the same title styling as the
+        # pages built on PageScaffold; without this name the title renders in the
+        # default grey on a light page and is barely readable.
+        self.setObjectName("pageRoot")
         self.status: ViewerStatus | None = None
 
         root = QVBoxLayout(self)

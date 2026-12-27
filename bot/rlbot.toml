@@ -1,0 +1,5 @@
+[Locations]
+name = Rocket League AI
+python_file = ../rocket_league_ai/integrations/rlbot_bot.py
+looks_config = looks.toml
+maximum_tick_rate_preference = 120
