@@ -153,3 +153,40 @@ def test_closing_the_window_stops_an_evaluation_process(
     qapp.processEvents()
 
     assert closed == ["closed"]
+
+
+def test_a_checkpoint_that_cannot_load_is_not_called_missing(qapp, experiments_root: Path) -> None:
+    """A checkpoint on disk that does not validate is a different problem from none at all."""
+    from rocket_league_ai.config.io import create_experiment_layout
+    from rocket_league_ai.config.models import ExperimentConfig
+
+    paths = create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
+    broken = paths["checkpoints"] / "ckpt-0001"
+    broken.mkdir(parents=True)
+    (broken / "metadata.json").write_text("{}", encoding="utf-8")
+
+    page = EvaluationPage(ExperimentRepository(experiments_root), MetricsService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert "1 checkpoint on disk" in page.progress_label.text()
+    assert "none of them can be loaded" in page.progress_label.text()
+    assert not page.start_button.isEnabled()
+    page.close()
+
+
+def test_the_episode_count_lives_in_the_label_not_on_the_bar() -> None:
+    from rocket_league_ai.gui.evaluation_service import EvaluationProgress
+    from rocket_league_ai.gui.pages.evaluation import EvaluationPage
+
+    text = EvaluationPage._progress_text(
+        EvaluationProgress(
+            state="cancelling",
+            checkpoint="ckpt-0001",
+            completed=8,
+            total=400,
+            message="cancelling: the run stops at the end of the episode it is playing",
+        )
+    )
+
+    assert "8 of 400 episodes played" in text

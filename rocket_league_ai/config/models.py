@@ -159,6 +159,8 @@ class TrainingConfig:
 @dataclass(frozen=True)
 class CheckpointConfig:
     every_iterations: int = 50
+    #: How many of the newest checkpoints a run keeps. The best one is always kept, so
+    #: 0 keeps only the best: it is the number kept, not "0 means unlimited".
     keep_latest: int = 10
     directory: str = "checkpoints"
 

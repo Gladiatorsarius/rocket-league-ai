@@ -220,10 +220,9 @@ class EvaluationPage(PageScaffold):
     def _show_progress(self, progress: EvaluationProgress) -> None:
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(round(progress.fraction * 100))
-        if progress.total:
-            self.progress_bar.setFormat(f"{progress.completed} of {progress.total} episodes")
-        else:
-            self.progress_bar.setFormat("%p%")
+        # The bar carries the percentage only; the episode count lives in the label below
+        # it, where a long count cannot collide with the bar's own text.
+        self.progress_bar.setFormat("%p%")
         self.start_button.setEnabled(not progress.active)
         self.cancel_button.setEnabled(progress.state == "running")
         self.checkpoint_combo.setEnabled(not progress.active)
@@ -249,14 +248,16 @@ class EvaluationPage(PageScaffold):
         if progress.state == "idle":
             return "No evaluation has been started."
         if progress.state == "cancelling":
-            return progress.message or "cancelling"
+            return _with_measurements(
+                f"{progress.message or 'cancelling'} - {progress.completed} of "
+                f"{progress.total} episodes played",
+                progress,
+            )
         if progress.state == "running":
-            text = f"{progress.message} - {progress.completed} of {progress.total} episodes"
-            if progress.average_return is not None:
-                text += f", average return so far {progress.average_return:.3f}"
-            if progress.win_rate is not None:
-                text += f", win rate so far {progress.win_rate:.2f}"
-            return text
+            return _with_measurements(
+                f"{progress.message} - {progress.completed} of {progress.total} episodes",
+                progress,
+            )
         return progress.message or progress.state
 
     # -- the results ------------------------------------------------------
@@ -368,10 +369,8 @@ class EvaluationPage(PageScaffold):
         elif view.latest_id in usable:
             self.checkpoint_combo.setCurrentText(str(view.latest_id))
         self.start_button.setEnabled(bool(usable) and not self.progress.active)
-        if not usable:
-            self.progress_label.setText(
-                "This experiment has no published checkpoint yet, so there is nothing to evaluate."
-            )
+        if not usable and self.progress.state == "idle":
+            self.progress_label.setText(_no_checkpoint_message(len(view.rows)))
 
     def refresh(self) -> None:
         self.clear_error()
@@ -439,6 +438,26 @@ class EvaluationPage(PageScaffold):
                 "No evaluation metrics have been recorded for this experiment. A metric appears "
                 "here once something measured it; nothing is filled in to look complete."
             )
+
+
+def _no_checkpoint_message(found: int) -> str:
+    """Why there is nothing to evaluate: none published, or none that loads."""
+    if found:
+        return (
+            f"This experiment has {found} checkpoint{'s' if found != 1 else ''} on disk, but none "
+            "of them can be loaded, so there is nothing to evaluate. Open Checkpoints to see what "
+            "is wrong with them."
+        )
+    return "This experiment has no published checkpoint yet, so there is nothing to evaluate."
+
+
+def _with_measurements(text: str, progress: EvaluationProgress) -> str:
+    """The line under the bar: what it has measured so far, when it has measured anything."""
+    if progress.average_return is not None:
+        text += f", average return so far {progress.average_return:.3f}"
+    if progress.win_rate is not None:
+        text += f", win rate so far {progress.win_rate:.2f}"
+    return text
 
 
 def _result_values(result: EvaluationResult) -> tuple[str, ...]:

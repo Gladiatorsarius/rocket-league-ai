@@ -31,11 +31,11 @@ EXECUTED_COMMANDS = frozenset(
 
 def _checkpoint_cadence(checkpoints: CheckpointConfig) -> str:
     """How often a run saves a checkpoint, and how many it keeps."""
-    keeping = (
-        "keeping all of them"
-        if checkpoints.keep_latest == 0
-        else f"keeping the latest {checkpoints.keep_latest}"
-    )
+    if checkpoints.keep_latest == 0:
+        # prune() always keeps the best one, so 0 keeps the best and nothing else.
+        keeping = "keeping only the best checkpoint"
+    else:
+        keeping = f"keeping the latest {checkpoints.keep_latest} and the best"
     return f"every {checkpoints.every_iterations:,} iterations, {keeping}"
 
 
