@@ -59,7 +59,7 @@ class LineFeed:
         finally:
             self.queue.put(None)
 
-    def next_json(self, timeout: float = 60.0) -> dict:
+    def next_json(self, timeout: float = 30.0) -> dict:
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
@@ -182,7 +182,7 @@ def test_the_observer_process_plays_a_published_snapshot(real_snapshot):
     process = start_observer(real_snapshot.root)
     feed = LineFeed(process.stdout, process)
     try:
-        idle = feed.next_json()
+        idle = feed.next_json(timeout=30)
         assert idle["payload"]["state"] == "idle"
 
         send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
@@ -256,7 +256,7 @@ def test_a_missing_viewer_is_reported_and_the_process_stays_usable(make_experime
     process = start_observer(experiment.root, "--checkpoint", "ckpt-missing")
     feed = LineFeed(process.stdout, process)
     try:
-        feed.next_json()
+        feed.next_json(timeout=30)
         send(process, encode_command(StartObserver(checkpoint=None, playback_speed=1.0)))
         failed = wait_for_state(feed, "failed")
         assert "ckpt-missing" in failed["payload"]["detail"]
