@@ -16,8 +16,9 @@ from rocket_league_ai.gui.checkpoint_service import CheckpointService, Checkpoin
 from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold, not_implemented_panel
 from rocket_league_ai.gui.services import ExperimentRepository
 from rocket_league_ai.gui.widgets.common import DetailGrid, card
+from rocket_league_ai.training.checkpoints import CheckpointMetadata
 
-_COLUMNS = ("Checkpoint", "Iteration", "Environment steps", "Created", "Resumable", "Best", "State")
+_COLUMNS = ("Checkpoint", "Iteration", "Env steps", "Created", "Flags", "State")
 
 
 class CheckpointsPage(PageScaffold):
@@ -93,10 +94,12 @@ class CheckpointsPage(PageScaffold):
         self.table.setAlternatingRowColors(True)
         header = self.table.horizontalHeader()
         if header is not None:
-            header.setMinimumSectionSize(90)
-            header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-            for column in range(1, len(_COLUMNS)):
+            # The id is the column a reader needs in full, so it sizes to its content
+            # and the last column takes the slack instead.
+            header.setMinimumSectionSize(56)
+            for column in range(len(_COLUMNS) - 1):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(len(_COLUMNS) - 1, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table)
 
         self.empty_label = QLabel("")
@@ -181,15 +184,14 @@ class CheckpointsPage(PageScaffold):
                 f"{row_metadata.iteration:,}" if row_metadata else "—",
                 f"{row_metadata.environment_steps:,}" if row_metadata else "—",
                 _format_created(row_metadata.created_at) if row_metadata else "—",
-                ("yes" if row_metadata.resumable else "no") if row_metadata else "—",
-                ("yes" if row_metadata.is_best else "no") if row_metadata else "—",
+                _flags(row_metadata),
                 "valid" if row.valid else "invalid",
             )
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 if column in (1, 2):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if column == 6 and row.problem:
+                if column == len(values) - 1 and row.problem:
                     item.setToolTip(row.problem)
                 self.table.setItem(row_index, column, item)
         self.table.setFixedHeight(min(38 + max(1, len(rows)) * 30 + 4, 300))
@@ -200,6 +202,16 @@ class CheckpointsPage(PageScaffold):
                 f"No published checkpoint under {self.view.root}. A run publishes one when its checkpoint "
                 "interval is reached; nothing is created by opening this page."
             )
+
+
+def _flags(metadata: CheckpointMetadata | None) -> str:
+    """The two booleans a reader cares about, in one cell so the table fits."""
+    if metadata is None:
+        return "—"
+    flags = ["resumable"] if metadata.resumable else ["inference only"]
+    if metadata.is_best:
+        flags.append("best")
+    return ", ".join(flags)
 
 
 def _format_created(value: str) -> str:

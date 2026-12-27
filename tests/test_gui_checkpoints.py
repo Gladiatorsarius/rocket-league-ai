@@ -76,8 +76,8 @@ def test_published_checkpoints_are_listed_newest_first(qapp, experiments_root: P
     assert [row[0] for row in cells] == ["baseline-iter-00100", "baseline-iter-00050"]
     assert cells[0][1] == "100"
     assert cells[0][2] == "102,400"
-    assert cells[0][4] == "yes"
-    assert cells[0][6] == "valid"
+    assert cells[0][4] == "resumable"
+    assert cells[0][5] == "valid"
     assert page.latest_grid.values["id"].text() == "baseline-iter-00100"
     assert page.latest_grid.values["iteration"].text() == "100"
     assert "obs 92" in page.latest_grid.values["architecture"].text()
@@ -107,9 +107,9 @@ def test_a_checkpoint_that_does_not_validate_is_marked_not_hidden(qapp, experime
 
     cells = table_cells(page.table)
     assert cells[0][0] == "baseline-iter-00050"
-    assert cells[0][6] == "invalid"
+    assert cells[0][5] == "invalid"
     assert page.status_badge.text() == "1 checkpoint invalid"
-    assert "state.pt" in page.table.item(0, 6).toolTip()
+    assert "state.pt" in page.table.item(0, 5).toolTip()
     page.close()
 
 
@@ -147,7 +147,7 @@ def test_broken_metadata_is_reported_as_invalid(qapp, experiments_root: Path):
     qapp.processEvents()
 
     cells = table_cells(page.table)
-    assert cells[0][6] == "invalid"
+    assert cells[0][5] == "invalid"
     assert page.status_badge.text() == "1 checkpoint invalid"
     page.close()
 
