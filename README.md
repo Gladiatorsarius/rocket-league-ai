@@ -18,22 +18,49 @@ uv run mypy          # type check
 CI runs the same three commands on every push to `main` and on every pull
 request (`.github/workflows/ci.yml`).
 
-## Dashboard GUI (milestone 1)
+## Dashboard GUI (milestone 2)
 
 ```bash
-uv run python -m rocket_league_ai
+uv run python -m rocket_league_ai          # live simulated worker process
+uv run python -m rocket_league_ai --demo   # static fake demo snapshot
 ```
 
-Only the Dashboard page is implemented in this milestone. It runs on a complete
-fake demo snapshot (`rocket_league_ai/dashboard/fake_data.py`) covering training
-metrics, rewards, networks, checkpoints, evaluations, resources, and events.
-The UI clearly marks demo data; all other sidebar pages are honest
-"not implemented" placeholders. No training backend is connected yet.
+Only the Dashboard page is implemented in this milestone. The GUI runs in one
+Python process and starts a separate simulated training worker process
+(`uv run python -m rocket_league_ai.training.worker`). The GUI never trains
+in-process: it sends commands to the worker and displays streamed stats.
+
+There is exactly one protocol between GUI and worker: newline-delimited JSON
+over stdin/stdout, defined in `rocket_league_ai/communication/protocol.py`.
+
+- GUI -> worker: `{"v":1,"type":"command","command":"start"}` or
+  `{"v":1,"type":"command","command":"stop"}`
+- worker -> GUI: `{"v":1,"type":"stats","stats":{...},"chart":{...}}`
+
+The version field is part of the wire format. A peer that receives a newer
+version refuses it with a clear error instead of guessing, so adding or renaming
+a field is a deliberate protocol bump (`PROTOCOL_VERSION`).
+
+The protocol carries `start` and `stop` only. Pause and resume are not in it, so
+the GUI does not offer those controls while a worker process is connected rather
+than showing buttons that cannot do anything.
+
+The worker reports elapsed time from a real clock, throughput as total steps
+over that elapsed time, and the remaining time from the configured iteration
+interval, so the dashboard numbers agree with each other.
+
+The worker is simulated/demo training, not real RLGym learning yet. Rewards,
+networks, checkpoints, evaluations, and resources still come from
+`rocket_league_ai/dashboard/fake_data.py`; those panels carry a `DEMO` chip, and
+so does every event row that comes from the template rather than from the live
+worker. The fake in-memory source (`FakeDashboardSource`) is still used by the
+demo flag and by tests. All other sidebar pages are honest "not implemented"
+placeholders.
 
 The integration tests run headless (`QT_QPA_PLATFORM=offscreen`) and exercise
-the full dashboard with the complete fake rewards/networks snapshot. On minimal
-Linux systems PyQt6 also needs the system EGL library (for example
-`sudo apt install libegl1`).
+the full dashboard with the complete fake rewards/networks snapshot plus the
+real GUI/worker process boundary. On minimal Linux systems PyQt6 also needs the
+system EGL library (for example `sudo apt install libegl1`).
 
 ## Physics viewer
 

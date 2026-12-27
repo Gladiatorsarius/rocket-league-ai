@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import argparse
+import math
+import queue
+import sys
+import threading
+import time
+from typing import TextIO
+
+from rocket_league_ai.communication.protocol import (
+    ChartPoint,
+    Command,
+    ProtocolError,
+    StatsUpdate,
+    TrainingStats,
+    WorkerStatus,
+    decode_command,
+    encode_stats,
+)
+
+#: Environment steps one simulated iteration accounts for, per environment.
+STEPS_PER_ITERATION = 208
+#: Episodes one simulated iteration completes, across all environments.
+EPISODES_PER_ITERATION = 8.4
+
+
+def _read_commands(input_stream: TextIO, commands: queue.Queue[Command | None]) -> None:
+    try:
+        for line in input_stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                commands.put(decode_command(line))
+            except ProtocolError as exc:
+                print(f"training worker protocol error: {exc}", file=sys.stderr, flush=True)
+    except Exception as exc:  # surface reader failure instead of hanging the worker
+        print(f"training worker input error: {exc}", file=sys.stderr, flush=True)
+    finally:
+        commands.put(None)
+
+
+class TrainingWorker:
+    """Simulated training worker used until real RLGym training is connected.
+
+    The reported numbers are consistent with each other: elapsed time is real
+    wall-clock time spent running, throughput is total steps over that time, and
+    the remaining time is the remaining iterations at the configured interval.
+    """
+
+    def __init__(
+        self,
+        *,
+        worker_index: int = 0,
+        start_iteration: int = 0,
+        target_iterations: int = 2000,
+        interval: float = 0.25,
+        environments: int = 16,
+        initial_elapsed_seconds: float = 0.0,
+    ) -> None:
+        self._worker_index = worker_index
+        self._start_iteration = max(0, start_iteration)
+        self._target_iterations = max(self._start_iteration, target_iterations)
+        self._interval = max(0.001, interval)
+        self._environments = max(1, environments)
+        self._initial_elapsed = max(0.0, initial_elapsed_seconds)
+        self._iteration = self._start_iteration
+        self._elapsed_seconds = self._initial_elapsed
+        self._running_since: float | None = None
+
+    def _elapsed(self) -> float:
+        if self._running_since is None:
+            return self._elapsed_seconds
+        return self._elapsed_seconds + (time.monotonic() - self._running_since)
+
+    def _start_clock(self) -> None:
+        if self._running_since is None:
+            self._running_since = time.monotonic()
+
+    def _stop_clock(self) -> None:
+        if self._running_since is not None:
+            self._elapsed_seconds += time.monotonic() - self._running_since
+            self._running_since = None
+
+    def _restart(self) -> None:
+        self._iteration = self._start_iteration
+        self._elapsed_seconds = self._initial_elapsed
+        self._running_since = None
+
+    def _average_reward(self) -> float:
+        span = max(1, self._target_iterations - self._start_iteration)
+        progress = min(1.0, max(0.0, (self._iteration - self._start_iteration) / span))
+        offset = 0.02 if self._worker_index % 2 == 0 else -0.02
+        return 1.84 + 0.28 * progress + offset + 0.04 * math.sin(
+            (self._iteration + self._worker_index * 13) / 40.0
+        )
+
+    def _stats(self, status: WorkerStatus) -> TrainingStats:
+        iteration = self._iteration
+        total_steps = iteration * self._environments * STEPS_PER_ITERATION
+        total_episodes = int(iteration * EPISODES_PER_ITERATION)
+        elapsed = self._elapsed()
+        steps_per_second = total_steps / elapsed if elapsed > 0 else 0.0
+        remaining = max(0, self._target_iterations - iteration)
+        return TrainingStats(
+            status=status,
+            ppo_iteration=iteration,
+            total_environment_steps=total_steps,
+            total_episodes=total_episodes,
+            elapsed_seconds=elapsed,
+            eta_seconds=remaining * self._interval,
+            steps_per_second=steps_per_second,
+            average_training_reward=self._average_reward(),
+            parallel_environments=self._environments,
+        )
+
+    def _emit(self, output_stream: TextIO, status: WorkerStatus) -> None:
+        stats = self._stats(status)
+        update = StatsUpdate(
+            stats=stats,
+            chart=ChartPoint(iteration=stats.ppo_iteration, average_reward=stats.average_training_reward),
+        )
+        output_stream.write(encode_stats(update))
+        output_stream.flush()
+
+    def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
+        input_stream = input_stream or sys.stdin
+        output_stream = output_stream or sys.stdout
+        commands: queue.Queue[Command | None] = queue.Queue()
+        reader = threading.Thread(target=_read_commands, args=(input_stream, commands), daemon=True)
+        reader.start()
+
+        self._emit(output_stream, WorkerStatus.STOPPED)
+        running = False
+        while True:
+            try:
+                if running:
+                    try:
+                        command = commands.get(timeout=self._interval)
+                    except queue.Empty:
+                        self._iteration += 1
+                        if self._iteration >= self._target_iterations:
+                            self._iteration = self._target_iterations
+                            running = False
+                            self._stop_clock()
+                            self._emit(output_stream, WorkerStatus.COMPLETED)
+                        else:
+                            self._emit(output_stream, WorkerStatus.RUNNING)
+                        continue
+                else:
+                    command = commands.get()
+            except KeyboardInterrupt:
+                break
+
+            if command is None:
+                break
+            if command is Command.START:
+                if not running:
+                    if self._iteration >= self._target_iterations:
+                        self._restart()
+                    self._start_clock()
+                    running = True
+                    self._emit(output_stream, WorkerStatus.RUNNING)
+            elif command is Command.STOP:
+                if running:
+                    running = False
+                    self._stop_clock()
+                self._emit(output_stream, WorkerStatus.STOPPED)
+        self._stop_clock()
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Rocket League AI simulated training worker")
+    parser.add_argument("--worker-index", type=int, default=0)
+    parser.add_argument("--start-iteration", type=int, default=0)
+    parser.add_argument("--target-iterations", type=int, default=2000)
+    parser.add_argument("--interval", type=float, default=0.25)
+    parser.add_argument("--environments", type=int, default=16)
+    parser.add_argument("--initial-elapsed", type=float, default=0.0)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    worker = TrainingWorker(
+        worker_index=args.worker_index,
+        start_iteration=args.start_iteration,
+        target_iterations=args.target_iterations,
+        interval=args.interval,
+        environments=args.environments,
+        initial_elapsed_seconds=args.initial_elapsed,
+    )
+    try:
+        worker.run()
+    except Exception as exc:
+        print(f"training worker failed: {exc}", file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
