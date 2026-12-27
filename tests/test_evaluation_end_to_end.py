@@ -171,3 +171,33 @@ def test_a_real_evaluation_can_be_cancelled(tmp_path) -> None:
     )
     assert not any(event.type == "evaluation_result" for event in rest)
     assert result_files(root) == [], "a cancelled run records nothing"
+
+
+def test_a_real_evaluation_plays_against_a_published_checkpoint(tmp_path) -> None:
+    """The opponent is another published checkpoint, frozen, and the run records it."""
+    from rocket_league_ai.config.io import load_config
+    from rocket_league_ai.evaluation.evaluator import run_evaluation
+    from rocket_league_ai.evaluation.results import EvaluationSettings
+    from rocket_league_ai.training.checkpoints import CheckpointManager, new_metadata
+
+    root = build_experiment(tmp_path)
+    config = load_config(root / "config.json")
+    published = CheckpointManager(root / "checkpoints")
+    metadata = published.load_metadata("ckpt-0001")
+    published.publish(
+        new_metadata("ckpt-0002", "e2e", 9, 512, metadata.architecture, config_digest="0" * 64),
+        state=dict(published.load_snapshot("ckpt-0001")),
+        snapshot=dict(published.load_snapshot("ckpt-0001")),
+    )
+
+    result = run_evaluation(
+        config,
+        "ckpt-0001",
+        experiment_root=root,
+        settings=EvaluationSettings(episodes=2, seed=5, opponent="ckpt-0002"),
+    )
+
+    assert result.settings.opponent == "ckpt-0002"
+    assert result.environment["opponent"] == "ckpt-0002"
+    assert result.environment["spawn_opponents"] is True, "the run spawned the opponent's cars"
+    assert result.summary.episodes == 2

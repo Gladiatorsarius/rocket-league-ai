@@ -63,6 +63,8 @@ class EvaluationSettings:
 
     episodes: int = 10
     seed: int | None = None
+    #: The published checkpoint the evaluated one plays against, or None for a solo run.
+    opponent: str | None = None
 
     def issues(self) -> list[str]:
         problems: list[str] = []
@@ -70,18 +72,22 @@ class EvaluationSettings:
             problems.append("an evaluation needs at least one episode")
         if self.seed is not None and not 0 <= self.seed < 2**32:
             problems.append("the evaluation seed must be between 0 and 2**32-1")
+        if self.opponent is not None and not self.opponent.strip():
+            problems.append("the opponent checkpoint must not be empty")
         return problems
 
     def to_dict(self) -> dict[str, Any]:
-        return {"episodes": self.episodes, "seed": self.seed}
+        return {"episodes": self.episodes, "seed": self.seed, "opponent": self.opponent}
 
     @classmethod
     def from_dict(cls, data: Any) -> EvaluationSettings:
         if not isinstance(data, dict):
             raise EvaluationError("evaluation settings must be an object")
+        opponent = data.get("opponent")
         return cls(
             episodes=int(data.get("episodes", 10)),
             seed=None if data.get("seed") is None else int(data["seed"]),
+            opponent=None if opponent is None else str(opponent),
         )
 
 
@@ -298,11 +304,16 @@ def evaluate(
     policy: Any,
     settings: EvaluationSettings,
     *,
+    opponent_policy: Any = None,
     max_steps_per_episode: int = 20_000,
     on_episode: Callable[[int, EvaluationSummary], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> EvaluationSummary:
     """Play the settings' episodes and measure them. Nothing is learned here.
+
+    ``opponent_policy`` drives the cars on the other side: with it, only the agents
+    the evaluated policy drives count toward the return and the goals, and the
+    opponent's reward is not the learner's.
 
     Episodes are played one after another in this process, and the seed is applied
     to the process-wide random generators, so two evaluations must not share a
@@ -322,9 +333,9 @@ def evaluate(
     goals_against = 0
     with _seeded(settings.seed):
         observations = environment.reset()
-        # The agents this policy acts for are the side being evaluated: their reward is
-        # the return, and an opponent's reward is not the learner's.
-        evaluated = set(observations)
+        # The agents the evaluated policy acts for are the side being measured: their
+        # reward is the return, and an opponent's reward is not the learner's.
+        drivers, evaluated = _sides(environment, observations, policy, opponent_policy)
         teams = _teams_of(environment, evaluated)
         evaluated_team = next(iter(teams)) if teams is not None and len(teams) == 1 else None
         goals_measured = evaluated_team is not None
@@ -333,7 +344,8 @@ def evaluate(
             steps = 0
             while steps < max_steps_per_episode:
                 actions = {
-                    agent: policy.act(observation) for agent, observation in observations.items()
+                    agent: drivers[agent].act(observation)
+                    for agent, observation in observations.items()
                 }
                 observations, rewards, terminated, truncated = environment.step(actions)
                 steps += 1
@@ -350,6 +362,7 @@ def evaluate(
                     else:
                         goals_against += 1
             observations = environment.reset()
+            drivers, evaluated = _sides(environment, observations, policy, opponent_policy)
             if on_episode is not None:
                 on_episode(
                     len(returns),
@@ -421,6 +434,43 @@ def _total_reward(rewards: Any, evaluated: set[Any]) -> float:
         return float(rewards)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _sides(
+    environment: Any, observations: dict[Any, Any], policy: Any, opponent_policy: Any
+) -> tuple[dict[Any, Any], set[Any]]:
+    """Which policy drives each agent, and which agents are the ones being evaluated.
+
+    Without an opponent one policy drives everyone and everyone is measured. With
+    one, the sides are told apart by the team the environment reports, and the
+    lowest team is the side being evaluated: the learner always plays blue.
+    """
+    if opponent_policy is None:
+        return dict.fromkeys(observations, policy), set(observations)
+    cars = getattr(getattr(environment, "state", None), "cars", None)
+    teams = _teams_of(environment, set(observations))
+    if not isinstance(cars, dict) or teams is None or len(teams) < 2:
+        raise EvaluationError(
+            "the environment does not report two teams, so the opponent's cars cannot be told "
+            "apart from the checkpoint being evaluated"
+        )
+    evaluated_team = min(teams)
+    drivers: dict[Any, Any] = {}
+    evaluated: set[Any] = set()
+    for agent in observations:
+        car = cars.get(agent)
+        team = getattr(car, "team_num", None)
+        if team is None:
+            raise EvaluationError(
+                "the environment does not report which team an agent plays on, so an opponent "
+                "cannot be told apart from the checkpoint being evaluated"
+            )
+        if int(team) == evaluated_team:
+            drivers[agent] = policy
+            evaluated.add(agent)
+        else:
+            drivers[agent] = opponent_policy
+    return drivers, evaluated
 
 
 def _teams_of(environment: Any, agents: set[Any]) -> set[int] | None:

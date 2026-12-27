@@ -92,6 +92,7 @@ class EvaluationWorker:
                 "checkpoint": self._checkpoint,
                 "episodes": self._settings.episodes,
                 "seed": self._settings.seed,
+                "opponent": self._settings.opponent,
             }
         )
 
@@ -171,6 +172,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--episodes", type=int, default=None, help="episodes to play")
     parser.add_argument("--seed", type=int, default=None, help="seed the run, so it can be repeated")
+    parser.add_argument(
+        "--opponent",
+        default=None,
+        help="a published checkpoint to play against (default: play alone)",
+    )
     return parser.parse_args(argv)
 
 
@@ -187,9 +193,13 @@ def main(argv: list[str] | None = None) -> int:
         print(_encode({"type": "evaluation_error", "message": f"{type(exc).__name__}: {exc}"}), flush=True)
         return 1
 
+    opponent = arguments.opponent
+    if opponent is None:
+        opponent = config.evaluation.opponent_checkpoint
     settings = EvaluationSettings(
         episodes=arguments.episodes if arguments.episodes is not None else config.evaluation.episodes,
         seed=arguments.seed if arguments.seed is not None else config.evaluation.seed,
+        opponent=(opponent or "").strip() or None,
     )
     root = Path(arguments.experiment_root) if arguments.experiment_root else config_path.parent
     # The protocol needs its own descriptor. The run moves file descriptor 1 to stderr so

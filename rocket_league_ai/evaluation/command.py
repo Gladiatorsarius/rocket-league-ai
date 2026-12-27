@@ -22,6 +22,7 @@ def evaluation_command(
     experiment_root: str | None = None,
     episodes: int | None = None,
     seed: int | None = None,
+    opponent: str | None = None,
     python: str | None = None,
 ) -> list[str]:
     """The command line for one evaluation."""
@@ -42,6 +43,8 @@ def evaluation_command(
         command.extend(["--episodes", str(episodes)])
     if seed is not None:
         command.extend(["--seed", str(seed)])
+    if opponent:
+        command.extend(["--opponent", opponent])
     return command
 
 

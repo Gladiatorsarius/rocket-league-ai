@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from rocket_league_ai.evaluation.results import (
@@ -219,6 +220,16 @@ def test_the_queue_can_be_cleared_before_it_runs(tmp_path) -> None:
     remaining = service.clear_queue()
 
     assert remaining == ()
+
+
+def test_a_queued_run_keeps_the_opponent_it_was_given() -> None:
+    service = EvaluationService()
+
+    service._config_path = Path("config.json")
+    service._experiment_root = Path("experiments/demo")
+    service._queue = [QueuedRun(checkpoint="ckpt-0001", opponent="ckpt-0002")]
+
+    assert service.queue()[0].opponent == "ckpt-0002"
 
 
 def test_queueing_nothing_is_refused() -> None:

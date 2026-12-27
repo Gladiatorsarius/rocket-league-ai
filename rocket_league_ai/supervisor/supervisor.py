@@ -86,6 +86,7 @@ class Supervisor:
         experiment_root: str | None = None,
         episodes: int | None = None,
         seed: int | None = None,
+        opponent: str | None = None,
         cwd: str | None = None,
     ) -> WorkerProcess:
         """Evaluate one checkpoint in its own process under this supervisor."""
@@ -97,6 +98,7 @@ class Supervisor:
             experiment_root=experiment_root,
             episodes=episodes,
             seed=seed,
+            opponent=opponent,
         )
         return self.start(name, command, cwd=cwd, dialect="evaluation")
 
