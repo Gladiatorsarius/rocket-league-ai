@@ -7,11 +7,33 @@ Rocket League AI project for:
 - RLViser live physics rendering.
 - ML/AI learning is planned; no training implementation is included yet.
 
-## Test
+## Development
 
 ```bash
-uv run pytest
+uv run pytest        # headless GUI integration tests
+uv run ruff check .  # lint
+uv run mypy          # type check
 ```
+
+CI runs the same three commands on every push to `main` and on every pull
+request (`.github/workflows/ci.yml`).
+
+## Dashboard GUI (milestone 1)
+
+```bash
+uv run python -m rocket_league_ai
+```
+
+Only the Dashboard page is implemented in this milestone. It runs on a complete
+fake demo snapshot (`rocket_league_ai/dashboard/fake_data.py`) covering training
+metrics, rewards, networks, checkpoints, evaluations, resources, and events.
+The UI clearly marks demo data; all other sidebar pages are honest
+"not implemented" placeholders. No training backend is connected yet.
+
+The integration tests run headless (`QT_QPA_PLATFORM=offscreen`) and exercise
+the full dashboard with the complete fake rewards/networks snapshot. On minimal
+Linux systems PyQt6 also needs the system EGL library (for example
+`sudo apt install libegl1`).
 
 ## Physics viewer
 

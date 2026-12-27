@@ -1,10 +1,10 @@
 [project]
 name = "rocket-league-ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Rocket League AI"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    "pytest>=9.2.0",
+    "pyqt6>=6.12.2",
     "rlbot>=1.68.0",
     "rlgym>=2.0.1",
     "rlgym-learn>=2.0.0",
@@ -12,3 +12,43 @@ dependencies = [
     "rlgym-rocket-league[all]>=2.0.1",
     "rlviser-py>=0.6.13",
 ]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.18",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["rocket_league_ai", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
+# UI strings legitimately contain typographic characters.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["rocket_league_ai"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+strict_equality = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "rlgym.*",
+    "rlgym_learn.*",
+    "rlgym_learn_algos.*",
+    "rlbot.*",
+    "rlviser_py.*",
+    "RocketSim.*",
+    "numpy.*",
+    "torch.*",
+]
+ignore_missing_imports = true
