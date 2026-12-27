@@ -279,3 +279,36 @@ def test_a_backwards_iteration_is_explained_in_the_events() -> None:
 
     assert "iteration went back from 40 to 10" in store.events[-1].message
     assert store.events[-1].severity is Severity.INFO
+
+
+def test_a_run_that_has_just_restarted_gives_no_estimate_yet() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0}}),
+        now=START + timedelta(seconds=10),
+    )
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 1.0, "timesteps": 208.0}}),
+        now=START + timedelta(seconds=20),
+    )
+
+    snapshot = snapshot_of(store)
+
+    # No time has passed since the restart, so there is no rate to estimate from.
+    assert snapshot.elapsed_seconds == 0.0
+    assert snapshot.eta_seconds is None
+
+
+def test_a_restart_while_paused_stays_paused() -> None:
+    store = EventStore()
+    store.apply(Message("status", {"status": "running", "detail": "training"}), now=START)
+    store.apply(Message("metrics", {"metrics": {"iteration": 40.0, "timesteps": 800.0}}), now=START)
+    store.apply(Message("status", {"status": "paused", "detail": "paused"}), now=START + timedelta(seconds=5))
+    store.apply(
+        Message("metrics", {"metrics": {"iteration": 1.0, "timesteps": 208.0}}),
+        now=START + timedelta(seconds=9),
+    )
+
+    assert store.status is TrainingStatus.PAUSED
+    assert store.iteration == 1

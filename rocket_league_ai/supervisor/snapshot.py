@@ -2,9 +2,11 @@
 
 The events are the record: a status, a metrics point, a checkpoint. This module
 keeps them in order and answers the one question the pages ask, which is what is
-true right now. Nothing here measures anything itself - the resources and the
-process states are handed in - so a value that could not be measured stays
-absent or says unavailable instead of being invented.
+true right now. Nothing here measures anything itself - the resources, the
+process states and the checkpoint summaries are handed in - so a value that could
+not be measured stays absent or says unavailable instead of being invented. The
+store keeps the checkpoint identifiers it was told about; a summary needs the
+file's size and its metadata, which an event does not carry.
 """
 
 from __future__ import annotations
@@ -78,14 +80,18 @@ class EventStore:
         """
         timestamp = now or datetime.now(UTC)
         was_running = self.status is TrainingStatus.RUNNING
+        previous_status = self.status
         keep_events = list(self.events)
         self.__dict__.update(EventStore().__dict__)
         self.events = keep_events
         self.started_at = timestamp
         self.last_event_at = timestamp
-        if keep_status and was_running:
-            self.status = TrainingStatus.RUNNING
-            self.running_since = timestamp
+        if keep_status:
+            # The worker only reports a status when it changes, so a reset must not
+            # overwrite the one it last gave: a paused run stays paused.
+            self.status = previous_status
+            if was_running:
+                self.running_since = timestamp
 
     def _stop_clock(self, timestamp: datetime) -> None:
         if self.running_since is not None:
@@ -229,6 +235,9 @@ def build_snapshot(
     elif remaining == 0:
         # Nothing left to do, so nothing left to wait for.
         eta = 0.0
+    elif store.elapsed_seconds <= 0:
+        # A run that has just started has no rate yet, so no estimate either.
+        eta = None
     elif store.status is not TrainingStatus.RUNNING:
         # A paused run does not know when it will resume, so it gives no estimate.
         eta = None
