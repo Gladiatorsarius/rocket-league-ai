@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 
+import pytest
 from rocket_league_ai.communication.messages import decode, encode
+from rocket_league_ai.supervisor.supervisor import Supervisor
 from rocket_league_ai.training.service import TrainerService
 from rocket_league_ai.training.trainer import (
     CheckpointRef,
@@ -46,18 +48,21 @@ def feed(service: TrainerService, *messages: str) -> int:
     return service.run(io.StringIO("\n".join(messages) + "\n"))
 
 
-def test_a_start_command_runs_the_trainer_to_its_target() -> None:
-    service, write, trainer = build(target=2)
+def test_a_start_command_runs_the_trainer_until_the_pipe_closes() -> None:
+    service, write, trainer = build(target=5)
 
     assert feed(service, encode("start_training")) == 0
 
-    assert trainer.state is TrainerState.COMPLETED
+    # The pipe closing is a supervisor that went away: the run stops and says so
+    # instead of finishing unwatched.
+    assert trainer.state is TrainerState.IDLE
     events = lines(write)
     assert events[0].type == "status" and events[0].payload["status"] == "idle"
     statuses = [event.payload["status"] for event in events if event.type == "status"]
-    assert statuses == ["idle", "running", "completed"]
-    assert [event.payload["metrics"]["iteration"] for event in events if event.type == "metrics"] == [1.0, 2.0]
-    # No checkpoint writer is configured, so the run says so instead of inventing one.
+    assert statuses == ["idle", "running", "idle"]
+    assert [event.payload["metrics"]["iteration"] for event in events if event.type == "metrics"] == [1.0]
+    # No checkpoint writer is configured, so the stop says so instead of
+    # inventing a checkpoint on the way out.
     assert [event.payload["level"] for event in events if event.type == "log"] == ["warning"]
 
 
@@ -151,7 +156,9 @@ def test_a_non_finite_metric_is_reported_and_left_out_without_killing_the_worker
 
     service.run(io.StringIO(encode("start_training") + "\n"))
 
-    assert trainer.state is TrainerState.COMPLETED
+    # The pipe closing is a supervisor that went away, so the run is stopped and
+    # what it did is saved, rather than carrying on unwatched.
+    assert trainer.state is TrainerState.IDLE
     events = lines(write)
     metrics = [event.payload["metrics"] for event in events if event.type == "metrics"]
     assert metrics[0]["actor_entropy"] == 0.5
@@ -179,7 +186,8 @@ def test_a_checkpoint_writer_that_fails_is_reported_and_the_run_continues() -> N
     events = lines(write)
     errors = [event.payload for event in events if event.type == "error"]
     assert errors and "the checkpoint disk is full" in errors[0]["message"]
-    assert trainer.state is TrainerState.COMPLETED
+    # The writer failed, the worker survived, and the run still advanced.
+    assert [event for event in events if event.type == "metrics"]
 
 
 def test_an_explicit_save_without_a_writer_is_an_error_not_a_warning() -> None:
@@ -191,3 +199,26 @@ def test_an_explicit_save_without_a_writer_is_an_error_not_a_warning() -> None:
     errors = [event.payload for event in events if event.type == "error"]
     assert errors and "checkpointing is not configured" in errors[0]["message"]
     assert not [event for event in events if event.type == "checkpoint_saved"]
+
+
+def test_the_backend_is_closed_however_the_loop_ends() -> None:
+    service, _write, trainer = build(target=1)
+    backend = trainer._backend
+
+    feed(service, encode("start_training"))
+
+    assert backend.closed is True
+
+
+def test_a_failing_stop_does_not_replace_the_exception_that_ended_the_body() -> None:
+    from rocket_league_ai.supervisor.supervisor import run_supervised
+
+    class BadStop(Supervisor):
+        def stop_all(self) -> None:
+            raise RuntimeError("cannot stop")
+
+    def body() -> int:
+        raise ValueError("the real problem")
+
+    with pytest.raises(ValueError, match="the real problem"):
+        run_supervised(BadStop(), body)

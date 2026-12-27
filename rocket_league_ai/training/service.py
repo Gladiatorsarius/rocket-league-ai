@@ -107,6 +107,15 @@ class TrainerService:
         commands: queue.Queue[Message | None] = queue.Queue()
         threading.Thread(target=_read_commands, args=(input_stream, commands), daemon=True).start()
 
+        try:
+            return self._loop(commands)
+        finally:
+            # However the loop ends, the backend's processes are closed here. A
+            # worker that exits without this leaves environments stepping with
+            # nothing left to read their output.
+            self._trainer.close()
+
+    def _loop(self, commands: queue.Queue[Message | None]) -> int:
         self._emit("status", {"status": self._trainer.state.value, "detail": self._trainer.detail})
         stream_open = True
         while True:
@@ -123,10 +132,14 @@ class TrainerService:
             except queue.Empty:
                 continue
             if message is None:
-                # The pipe closed. A run already in progress is finished rather
-                # than abandoned, then the process exits.
+                # The pipe closed, which is what a dead supervisor looks like
+                # from here. A run in progress is stopped and saved rather than
+                # left stepping environments nobody can see.
                 stream_open = False
-                continue
+                if self._trainer.state is TrainerState.RUNNING:
+                    self._trainer.stop()
+                    self._trainer.save("supervisor went away")
+                break
             if not self.handle(message):
                 break
         return 0
