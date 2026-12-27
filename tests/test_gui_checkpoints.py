@@ -125,6 +125,60 @@ def test_a_latest_file_naming_a_missing_checkpoint_is_reported(qapp, experiments
     page.close()
 
 
+def test_a_latest_naming_a_published_but_invalid_checkpoint_keeps_its_metadata(qapp, experiments_root: Path):
+    manager = publish(experiments_root, "baseline", "baseline-iter-00010", 10)
+    manager.publish(
+        new_metadata("baseline-iter-00020", "baseline", 20, 20_480, ARCH),
+        state=weights(2.0),
+        snapshot=weights(2.0),
+    )
+    (manager.path("baseline-iter-00020") / STATE_FILE).unlink()
+
+    page = CheckpointsPage(ExperimentRepository(experiments_root), CheckpointService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    assert page.latest_grid.values["id"].text() == "baseline-iter-00020"
+    assert page.latest_grid.values["iteration"].text() == "20"
+    assert page.latest_grid.values["steps"].text() == "20,480"
+    assert "published but does not validate" in page.latest_grid.values["state"].text()
+    assert "state.pt" in page.latest_grid.values["state"].text()
+    assert "not published here" not in page.latest_grid.values["state"].text()
+    cells = table_cells(page.table)
+    assert cells[0][0] == "baseline-iter-00020"
+    assert cells[0][1] == "20"
+    assert cells[0][5] == "invalid"
+    page.close()
+
+
+def test_an_unreadable_latest_file_reads_differently_from_a_missing_one(qapp, experiments_root: Path):
+    manager = publish(experiments_root, "baseline", "baseline-iter-00010", 10)
+    (manager.root / LATEST_FILE).chmod(0o000)
+    try:
+        page = CheckpointsPage(ExperimentRepository(experiments_root), CheckpointService(experiments_root))
+        page.show()
+        qapp.processEvents()
+
+        assert page.error_banner.isVisible()
+        assert page.latest_grid.values["state"].text() == "the LATEST file could not be read"
+        assert page.latest_grid.values["id"].text() != "No LATEST file"
+        page.close()
+    finally:
+        (manager.root / LATEST_FILE).chmod(0o600)
+
+
+def test_the_latest_card_shows_the_checkpoint_size(qapp, experiments_root: Path):
+    publish(experiments_root, "baseline", "baseline-iter-00010", 10)
+    page = CheckpointsPage(ExperimentRepository(experiments_root), CheckpointService(experiments_root))
+    page.show()
+    qapp.processEvents()
+
+    size = page.latest_grid.values["size"].text()
+    assert size.endswith(("B", "KiB", "MiB"))
+    assert size != "Unavailable"
+    page.close()
+
+
 def test_an_experiment_without_checkpoints_is_an_honest_empty_state(qapp, experiments_root: Path):
     create_experiment_layout(experiments_root, ExperimentConfig(name="baseline"))
     page = CheckpointsPage(ExperimentRepository(experiments_root), CheckpointService(experiments_root))
@@ -136,6 +190,7 @@ def test_an_experiment_without_checkpoints_is_an_honest_empty_state(qapp, experi
     assert page.empty_label.isVisible()
     assert "No published checkpoint" in page.empty_label.text()
     assert page.latest_grid.values["id"].text() == "No LATEST file"
+    assert page.latest_grid.values["state"].text() == "nothing published yet"
     page.close()
 
 

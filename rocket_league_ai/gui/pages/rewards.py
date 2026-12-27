@@ -173,7 +173,7 @@ class RewardsPage(PageScaffold):
             values: tuple[str, ...] = (
                 entry.name,
                 entry.category,
-                f"{entry.default_weight:g}",
+                _weight(entry.default_weight),
                 ", ".join(entry.params) if entry.params else "none",
                 entry.description or "—",
             )
@@ -206,7 +206,7 @@ class RewardsPage(PageScaffold):
         for row, component in enumerate(components):
             configured_values: tuple[str, ...] = (
                 component.name,
-                format(component.weight, ".12g"),
+                _weight(component.weight),
                 "Yes" if component.enabled else "No",
                 _registered_text(component.name, registered, self.discovery_failed),
             )
@@ -252,6 +252,11 @@ class RewardsPage(PageScaffold):
                 )
         self.warning_label.setText("\n".join(messages))
         self.warning_label.setVisible(bool(messages))
+
+
+def _weight(value: float) -> str:
+    """The same rendering on both tables, with the digits the configuration file holds."""
+    return format(value, ".12g")
 
 
 def _registered_text(name: str, registered: set[str], discovery_failed: bool) -> str:

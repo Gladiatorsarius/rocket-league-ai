@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QLabel
 from rocket_league_ai.config.io import create_experiment_layout
 from rocket_league_ai.config.models import ExperimentConfig, RewardComponentConfig, RewardConfig
 from rocket_league_ai.gui.main import MainWindow
-from rocket_league_ai.gui.pages.rewards import RewardsPage
+from rocket_league_ai.gui.pages.rewards import RewardsPage, _weight
 from rocket_league_ai.gui.services import ExperimentRepository
 
 FIXTURES = str(Path("tests/fixtures").resolve())
@@ -50,6 +50,12 @@ def test_registered_components_are_listed_with_their_parameters(qapp, experiment
     assert cells[0][4] == "constant stand-in reward"
     assert not page.empty_label.isVisible()
     page.close()
+
+
+def test_both_weight_columns_use_the_same_formatting():
+    assert _weight(1.0) == "1"
+    assert _weight(0.123456789) == "0.123456789"
+    assert _weight(2.5) == "2.5"
 
 
 def test_configured_components_are_cross_checked_against_the_registry(qapp, experiments_root: Path):

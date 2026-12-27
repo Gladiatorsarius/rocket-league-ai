@@ -73,6 +73,7 @@ class CheckpointsPage(PageScaffold):
                 "steps": "Environment steps",
                 "architecture": "Architecture",
                 "created": "Created",
+                "size": "Size",
                 "state": "State",
             },
             caption_width=140,
@@ -139,17 +140,21 @@ class CheckpointsPage(PageScaffold):
         rows = self.view.rows
         latest = next((row for row in rows if row.id == self.view.latest_id), None)
         if self.view.latest_id is None:
+            unreadable = self.view.error is not None
             self.latest_grid.set_values(
                 {
-                    "id": "No LATEST file",
+                    "id": "Unavailable" if unreadable else "No LATEST file",
                     "iteration": "Unavailable",
                     "steps": "Unavailable",
                     "architecture": "Unavailable",
                     "created": "Unavailable",
-                    "state": "nothing published yet",
+                    "size": "Unavailable",
+                    "state": (
+                        "the LATEST file could not be read" if unreadable else "nothing published yet"
+                    ),
                 }
             )
-        elif latest is None or latest.metadata is None:
+        elif latest is None:
             self.latest_grid.set_values(
                 {
                     "id": self.view.latest_id,
@@ -157,11 +162,26 @@ class CheckpointsPage(PageScaffold):
                     "steps": "Unavailable",
                     "architecture": "Unavailable",
                     "created": "Unavailable",
+                    "size": "Unavailable",
                     "state": "LATEST names a checkpoint that is not published here",
+                }
+            )
+        elif latest.metadata is None:
+            self.latest_grid.set_values(
+                {
+                    "id": latest.id,
+                    "iteration": "Unavailable",
+                    "steps": "Unavailable",
+                    "architecture": "Unavailable",
+                    "created": "Unavailable",
+                    "size": _format_size(latest.size_bytes),
+                    "state": f"published but not readable: {latest.problem or 'unknown problem'}",
                 }
             )
         else:
             metadata = latest.metadata
+            problem = latest.problem
+            state = "valid" if problem is None else f"published but does not validate: {problem}"
             self.latest_grid.set_values(
                 {
                     "id": metadata.id,
@@ -172,7 +192,8 @@ class CheckpointsPage(PageScaffold):
                         f"obs {metadata.architecture.obs_dim} · action {metadata.architecture.action_dim}"
                     ),
                     "created": _format_created(metadata.created_at),
-                    "state": "valid" if latest.valid else "invalid",
+                    "size": _format_size(latest.size_bytes),
+                    "state": state,
                 }
             )
 
@@ -202,6 +223,14 @@ class CheckpointsPage(PageScaffold):
                 f"No published checkpoint under {self.view.root}. A run publishes one when its checkpoint "
                 "interval is reached; nothing is created by opening this page."
             )
+
+
+def _format_size(size_bytes: int) -> str:
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KiB"
+    return f"{size_bytes / (1024 * 1024):.1f} MiB"
 
 
 def _flags(metadata: CheckpointMetadata | None) -> str:

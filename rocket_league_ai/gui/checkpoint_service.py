@@ -56,12 +56,24 @@ class CheckpointService:
 
 
 def _row(manager: CheckpointManager, checkpoint_id: str) -> CheckpointRow:
+    """Read one checkpoint, keeping whatever metadata was readable even if it does not validate.
+
+    A checkpoint that is published but incomplete still says which iteration it
+    belongs to; the row carries both the metadata and the reason it is not usable.
+    """
     size = _directory_size(manager.path(checkpoint_id))
+    metadata: CheckpointMetadata | None = None
+    problem: str | None = None
     try:
-        metadata = manager.validate(checkpoint_id)
+        metadata = manager.load_metadata(checkpoint_id)
     except CheckpointError as exc:
-        return CheckpointRow(id=checkpoint_id, metadata=None, problem=str(exc), size_bytes=size)
-    return CheckpointRow(id=checkpoint_id, metadata=metadata, problem=None, size_bytes=size)
+        problem = str(exc)
+    if metadata is not None:
+        try:
+            metadata = manager.validate(checkpoint_id)
+        except CheckpointError as exc:
+            problem = str(exc)
+    return CheckpointRow(id=checkpoint_id, metadata=metadata, problem=problem, size_bytes=size)
 
 
 def _directory_size(directory: Path) -> int:
