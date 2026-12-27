@@ -98,3 +98,24 @@ def test_sending_to_a_worker_that_has_exited_is_an_error() -> None:
 def test_waiting_for_exit_returns_the_code() -> None:
     worker = WorkerProcess(FakeTransport(exit_code=0))
     assert worker.wait_for_exit(timeout=0.2) == 0
+
+
+def test_stopping_is_readable_not_only_visible_through_terminate() -> None:
+    transport = FakeTransport()
+    worker = WorkerProcess(transport)
+
+    assert worker.stopped is False
+    worker.stop()
+    assert worker.stopped is True
+    assert worker.exit_code == 0
+
+
+def test_the_last_words_of_a_worker_that_exited_are_kept() -> None:
+    """Events written just before an exit must not be lost with it."""
+    transport = FakeTransport([encode("status", {"status": "completed", "detail": "done"}) + "\n"], exit_code=0)
+    worker = WorkerProcess(transport)
+
+    assert worker.running is False
+    events = worker.read()
+
+    assert [event.payload["status"] for event in events] == ["completed"]
