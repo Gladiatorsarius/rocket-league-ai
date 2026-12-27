@@ -106,3 +106,41 @@ def test_a_resumed_run_continues_the_iteration_numbering(tmp_path):
     saved = writer(1, "")
 
     assert writer.metadata(saved.id).iteration == 4
+
+
+def test_a_checkpoint_records_the_config_digest_and_the_versions(tmp_path):
+    from rocket_league_ai.training.writer import config_digest
+
+    directory = write_networks(tmp_path)
+    controller, config = loaded_controller(directory)
+    writer = RunCheckpointWriter(
+        controller,
+        experiment="run",
+        architecture=architecture_of(config, spaces_from(SPACES)),
+        environment_steps=lambda: 480,
+        config_digest=config_digest(config),
+    )
+
+    saved = writer(1, "")
+    metadata = writer.metadata(saved.id)
+
+    assert len(metadata.config_digest) == 64
+    assert metadata.config_digest == config_digest(config)
+    assert "torch" in metadata.library_versions
+    assert "T" in metadata.created_at and "." in metadata.created_at, "a save is ordered by its own time"
+
+
+def test_a_checkpoint_leaves_no_half_written_metadata_behind(tmp_path):
+    directory = write_networks(tmp_path)
+    controller, config = loaded_controller(directory)
+    writer = RunCheckpointWriter(
+        controller,
+        experiment="run",
+        architecture=architecture_of(config, spaces_from(SPACES)),
+        environment_steps=lambda: 480,
+    )
+
+    saved = writer(1, "")
+
+    leftovers = [entry.name for entry in Path(saved.path).iterdir() if entry.name.startswith(".")]
+    assert leftovers == []

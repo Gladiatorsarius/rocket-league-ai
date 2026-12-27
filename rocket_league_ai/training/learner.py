@@ -226,11 +226,44 @@ def build_metrics_logger() -> Any:
     return PPOMetricsLogger()
 
 
+#: Set once the library's tensor buffers have been made CPU-safe.
+_BUFFERS_PATCHED = False
+
+
+def _buffers_need_no_pinning() -> None:
+    """Stop the library pinning its CPU tensor buffers on a machine with no GPU.
+
+    The library pins the memory of every CPU tensor buffer it builds, in
+    ``load``, in ``clear`` (which runs after each learn) and when it reads a
+    buffer back from a checkpoint. Pinned memory needs a CUDA driver, so on a
+    machine without one the first append fails. Pinning only speeds up a copy to
+    a GPU, so leaving it off changes nothing that is learned. The library passes
+    it by keyword everywhere it builds a buffer.
+    """
+    global _BUFFERS_PATCHED
+    if _BUFFERS_PATCHED:
+        return
+    import torch
+    from rlgym_learn_algos.util.circular_buffers import TensorCircularBuffer
+
+    _BUFFERS_PATCHED = True
+    if torch.cuda.is_available():
+        return
+    original = TensorCircularBuffer.__init__
+
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs["pin_memory"] = False
+        original(self, *args, **kwargs)
+
+    TensorCircularBuffer.__init__ = __init__  # type: ignore[method-assign]
+
+
 def build_experience_buffer() -> Any:
     """The buffer the learner collects trajectories into, over GAE."""
     from rlgym_learn_algos.ppo.experience_buffer import ExperienceBuffer
     from rlgym_learn_algos.ppo.gae_trajectory_processor import GAETrajectoryProcessor
 
+    _buffers_need_no_pinning()
     return ExperienceBuffer(GAETrajectoryProcessor())
 
 
