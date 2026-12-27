@@ -87,7 +87,7 @@ class TrainerService:
             elif message.type == "stop_training":
                 self._trainer.stop()
             elif message.type == "save_checkpoint":
-                self._trainer.save(str(message.payload.get("note", "")))
+                self._trainer.save(str(message.payload.get("note", "")), explicit=True)
             elif message.type == "request_metrics":
                 self._report_metrics()
         except TrainerError as exc:
@@ -97,7 +97,12 @@ class TrainerService:
     # -- the loop ---------------------------------------------------------
 
     def run(self, input_stream: TextIO | None = None) -> int:
-        """Read commands until the stream closes or a stop is asked for."""
+        """Read commands until the stream closes.
+
+        A stop command ends the run, not the process: the worker keeps reading,
+        so the supervisor can start another run on the same worker, and the
+        process only exits when its input closes.
+        """
         input_stream = input_stream or sys.stdin
         commands: queue.Queue[Message | None] = queue.Queue()
         threading.Thread(target=_read_commands, args=(input_stream, commands), daemon=True).start()

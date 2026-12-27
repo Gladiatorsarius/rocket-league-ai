@@ -15,6 +15,7 @@ of them live in this module.
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -160,12 +161,28 @@ class Trainer:
             "stopped",
         )
 
-    def save(self, note: str = "") -> CheckpointRef | None:
-        """Publish a checkpoint now. Absent a writer, this reports honestly."""
+    def save(self, note: str = "", *, explicit: bool = False) -> CheckpointRef | None:
+        """Publish a checkpoint now.
+
+        Without a writer there is nothing to publish, which is a warning during
+        a run and an error when someone asked for it by name. A writer that
+        fails is reported and does not take the run down.
+        """
         if self._save_checkpoint is None:
-            self._log("checkpointing is not configured for this run")
+            message = "checkpointing is not configured for this run"
+            if explicit:
+                self._emit("error", {"message": message, "source": "trainer"})
+            else:
+                self._log(message)
             return None
-        reference = self._save_checkpoint(self._backend.iteration, note)
+        try:
+            reference = self._save_checkpoint(self._backend.iteration, note)
+        except Exception as exc:  # a writer that fails must not kill the worker
+            self._emit(
+                "error",
+                {"message": f"checkpoint for iteration {self._backend.iteration} failed: {exc}", "source": "trainer"},
+            )
+            return None
         self._emit(
             "checkpoint_saved",
             {"checkpoint": reference.id, "iteration": self._backend.iteration, "path": reference.path},
@@ -207,12 +224,25 @@ class Trainer:
     # -- internals --------------------------------------------------------
 
     def _record(self, result: IterationResult) -> None:
-        self._metrics.append(result.iteration, result.metrics)
+        values: dict[str, float] = {}
+        dropped: list[str] = []
+        for name, value in result.metrics.items():
+            number = float(value)
+            if math.isfinite(number):
+                values[name] = number
+            else:
+                # A loss can go to NaN or inf during a run. It cannot be sent as
+                # JSON, and it is not a number the page can draw, so it is
+                # reported and left out rather than taking the worker down.
+                dropped.append(name)
+        self._metrics.append(result.iteration, values)
         payload: dict[str, Any] = {"iteration": result.iteration}
-        payload.update({name: float(value) for name, value in result.metrics.items()})
+        payload.update(values)
         payload["timesteps"] = result.timesteps
         payload["episodes"] = result.episodes
         self._emit("metrics", {"metrics": payload})
+        if dropped:
+            self._log(f"{', '.join(sorted(dropped))} was not finite and was left out of iteration {result.iteration}")
 
     def _complete(self, detail: str = "reached the target iteration") -> None:
         self._set(TrainerState.COMPLETED, detail)

@@ -138,3 +138,56 @@ def test_a_checkpoint_command_reaches_the_writer() -> None:
 
     assert published == [(0, "manual")]
     assert [event.payload["checkpoint"] for event in lines(write) if event.type == "checkpoint_saved"] == ["c0"]
+
+
+def test_a_non_finite_metric_is_reported_and_left_out_without_killing_the_worker() -> None:
+    write = io.StringIO()
+    trainer = Trainer(
+        FakeBackend(metrics={"policy_loss": float("nan"), "actor_entropy": 0.5}),
+        target_iterations=2,
+        emit=lambda line: (write.write(line), write.flush()),
+    )
+    service = TrainerService(trainer, write)
+
+    service.run(io.StringIO(encode("start_training") + "\n"))
+
+    assert trainer.state is TrainerState.COMPLETED
+    events = lines(write)
+    metrics = [event.payload["metrics"] for event in events if event.type == "metrics"]
+    assert metrics[0]["actor_entropy"] == 0.5
+    assert "policy_loss" not in metrics[0]
+    logs = [event.payload["message"] for event in events if event.type == "log"]
+    assert any("policy_loss" in message and "not finite" in message for message in logs)
+
+
+def test_a_checkpoint_writer_that_fails_is_reported_and_the_run_continues() -> None:
+    write = io.StringIO()
+
+    def writer(iteration: int, note: str) -> CheckpointRef:
+        raise OSError("the checkpoint disk is full")
+
+    trainer = Trainer(
+        FakeBackend(),
+        target_iterations=2,
+        save_checkpoint=writer,
+        emit=lambda line: (write.write(line), write.flush()),
+    )
+    service = TrainerService(trainer, write)
+
+    service.run(io.StringIO(encode("save_checkpoint", {"note": "manual"}) + "\n" + encode("start_training") + "\n"))
+
+    events = lines(write)
+    errors = [event.payload for event in events if event.type == "error"]
+    assert errors and "the checkpoint disk is full" in errors[0]["message"]
+    assert trainer.state is TrainerState.COMPLETED
+
+
+def test_an_explicit_save_without_a_writer_is_an_error_not_a_warning() -> None:
+    service, write, _ = build()
+
+    feed(service, encode("save_checkpoint", {"note": "manual"}))
+
+    events = lines(write)
+    errors = [event.payload for event in events if event.type == "error"]
+    assert errors and "checkpointing is not configured" in errors[0]["message"]
+    assert not [event for event in events if event.type == "checkpoint_saved"]
