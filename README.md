@@ -81,4 +81,23 @@ The viewer needs access to a graphical desktop display.
 
 ## RLBot
 
-The project includes the RLBot Python framework. Point its launcher/configuration at your local Rocket League install.
+The RLBot adapter plays a published checkpoint snapshot in the real game, kept
+separate from the RocketSim training path: it builds no environment and never
+writes a checkpoint.
+
+```
+rocket_league_ai/integrations/rlbot_bot.py      the module RLBot's launcher loads
+rocket_league_ai/integrations/rlbot_agent.py    snapshot loading, reloading, diagnostics
+rocket_league_ai/integrations/rlbot_adapter.py  packet <-> observation and action spaces
+```
+
+Point the bot's `python_file` at `rocket_league_ai/integrations/rlbot_bot.py` and
+set `experiment_config` in its `[Bot Parameters]` to an experiment's
+`config.json`, or set `RLAI_EXPERIMENT_CONFIG` in the environment. The
+experiment's `rlbot` section carries the team, the slot and the checkpoint to
+play (empty means the newest published one).
+
+`docs/rlbot.md` documents the mapping, the observation features an RLBot packet
+cannot carry, the diagnostics and the manual in-game checklist. That checklist
+has not been run: the adapter is covered by tests against fake packets and a
+stand-in network, not by a match.

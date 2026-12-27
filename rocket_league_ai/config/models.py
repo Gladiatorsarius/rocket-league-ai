@@ -189,6 +189,30 @@ class ObserverConfig:
 
 
 @dataclass(frozen=True)
+class RLBotConfig:
+    """Where the in-game agent plays, and which checkpoint it plays.
+
+    The team and slot are the placement the experiment expects, so the agent can
+    report being put somewhere else. No checkpoint means the newest published
+    one.
+    """
+
+    team: int = 0
+    slot: int = 0
+    checkpoint: str | None = None
+
+    def issues(self) -> list[str]:
+        problems: list[str] = []
+        if self.team not in (0, 1):
+            problems.append("RLBot team must be 0 (blue) or 1 (orange)")
+        if self.slot < 0:
+            problems.append("RLBot slot must not be negative")
+        if self.checkpoint is not None and not self.checkpoint.strip():
+            problems.append("RLBot checkpoint must be empty (newest) or a checkpoint id")
+        return problems
+
+
+@dataclass(frozen=True)
 class ExperimentConfig:
     """One experiment: everything a run needs, in one immutable object."""
 
@@ -201,6 +225,7 @@ class ExperimentConfig:
     checkpoints: CheckpointConfig = field(default_factory=CheckpointConfig)
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
     observer: ObserverConfig = field(default_factory=ObserverConfig)
+    rlbot: RLBotConfig = field(default_factory=RLBotConfig)
 
     def issues(self) -> list[str]:
         problems: list[str] = []
@@ -213,6 +238,7 @@ class ExperimentConfig:
         problems.extend(self.checkpoints.issues())
         problems.extend(self.evaluation.issues())
         problems.extend(self.observer.issues())
+        problems.extend(self.rlbot.issues())
         return problems
 
     def with_name(self, name: str) -> ExperimentConfig:

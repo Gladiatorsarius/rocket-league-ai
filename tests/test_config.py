@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from rocket_league_ai.config.models import (
     ExperimentConfig,
     RewardComponentConfig,
     RewardConfig,
+    RLBotConfig,
     TrainingConfig,
 )
 
@@ -122,3 +124,19 @@ def test_experiment_slug_is_filesystem_safe():
     assert experiment_paths("/tmp/experiments", "my run / 2")["root"].name == "my_run___2"
     with pytest.raises(ConfigError, match="letter or digit"):
         experiment_paths("/tmp/experiments", "  ")
+
+
+def test_the_rlbot_section_round_trips_and_validates():
+    config = replace(sample_config(), rlbot=RLBotConfig(team=1, slot=2, checkpoint="cp-0007"))
+    restored = from_dict(ExperimentConfig, to_dict(config))
+    assert restored.rlbot == RLBotConfig(team=1, slot=2, checkpoint="cp-0007")
+    assert RLBotConfig(team=2).issues()
+    assert RLBotConfig(slot=-1).issues()
+    assert RLBotConfig(checkpoint="  ").issues()
+    assert not RLBotConfig().issues()
+
+
+def test_a_configuration_without_the_rlbot_section_still_loads():
+    data = to_dict(sample_config())
+    data.pop("rlbot")
+    assert from_dict(ExperimentConfig, data).rlbot == RLBotConfig()
