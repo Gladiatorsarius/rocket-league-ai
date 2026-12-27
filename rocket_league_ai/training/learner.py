@@ -35,7 +35,11 @@ def _obs_tensor(obs_list: Any, *, dtype: Any, device: Any) -> Any:
     torch = _torch()
     if isinstance(obs_list, torch.Tensor):
         return obs_list.to(dtype=dtype, device=device)
-    return torch.as_tensor(obs_list, dtype=dtype, device=device)
+    import numpy as np
+
+    # The observations arrive as one array per agent. Stacking them once in numpy
+    # is far cheaper than letting torch build the batch element by element.
+    return torch.as_tensor(np.array(obs_list), dtype=dtype, device=device)
 
 
 _ADAPTER_CACHE: tuple[type, type] | None = None
@@ -77,8 +81,11 @@ def _adapter_classes() -> tuple[type, type]:
         def get_actions(self, agent_id_list: list[Any], obs_list: Any, **_kwargs: Any) -> tuple[Any, Any]:
             logits = self.module(_obs_tensor(obs_list, dtype=self._dtype, device=self._device))
             distribution = torch.distributions.Categorical(logits=logits)
-            actions = distribution.sample()
-            return actions, distribution.log_prob(actions)
+            sampled = distribution.sample()
+            # The library hands the chosen actions to the environment processes as
+            # one array per agent, in the shape its own discrete actor produces.
+            actions = sampled.cpu().numpy().reshape(-1, 1)
+            return actions, distribution.log_prob(sampled)
 
         def get_backprop_data(
             self, agent_id_list: Sequence[Any], obs_list: Any, action_list: Any, **_kwargs: Any
