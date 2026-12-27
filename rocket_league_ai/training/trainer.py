@@ -47,6 +47,9 @@ class IterationResult:
     metrics: dict[str, float] = field(default_factory=dict)
     timesteps: int = 0
     episodes: int = 0
+    #: Set when the backend has nothing left to run, which ends the run cleanly
+    #: rather than as a failure or as a loop with nothing in it.
+    finished: bool = False
 
 
 @dataclass(frozen=True)
@@ -188,6 +191,9 @@ class Trainer:
                 raise
             self._record(result)
             done += 1
+            if result.finished:
+                self._complete("every environment has closed")
+                break
             if result.iteration >= self._target_iterations:
                 self._complete()
                 break
@@ -208,8 +214,8 @@ class Trainer:
         payload["episodes"] = result.episodes
         self._emit("metrics", {"metrics": payload})
 
-    def _complete(self) -> None:
-        self._set(TrainerState.COMPLETED, "reached the target iteration")
+    def _complete(self, detail: str = "reached the target iteration") -> None:
+        self._set(TrainerState.COMPLETED, detail)
         self.save("final")
 
     def _fail(self, exc: Exception) -> None:
