@@ -188,6 +188,7 @@ class RealTrainingWorker:
         environment_steps: Callable[[], int],
         average_reward: Callable[[], float | None],
         environments: int,
+        total_episodes: Callable[[], int] | None = None,
     ) -> None:
         if target_iterations < 1:
             raise ValueError("target_iterations must be at least 1")
@@ -196,10 +197,25 @@ class RealTrainingWorker:
         self._environment_steps = environment_steps
         self._average_reward = average_reward
         self._environments = environments
+        self._total_episodes = total_episodes or (lambda: 0)
         self._started: float | None = None
+        self._running_since: float | None = None
+        self._ran_for = 0.0
 
     def _elapsed(self) -> float:
-        return 0.0 if self._started is None else max(0.0, time.monotonic() - self._started)
+        """Time the run actually spent training, not time spent idle or stopped."""
+        if self._running_since is None:
+            return self._ran_for
+        return self._ran_for + max(0.0, time.monotonic() - self._running_since)
+
+    def _begin(self) -> None:
+        if self._running_since is None:
+            self._running_since = time.monotonic()
+
+    def _end(self) -> None:
+        if self._running_since is not None:
+            self._ran_for += max(0.0, time.monotonic() - self._running_since)
+            self._running_since = None
 
     def _stats(self, status: WorkerStatus) -> TrainingStats:
         iteration = self._trainer.iteration
@@ -211,7 +227,7 @@ class RealTrainingWorker:
             status=status,
             ppo_iteration=iteration,
             total_environment_steps=steps,
-            total_episodes=0,
+            total_episodes=self._total_episodes(),
             elapsed_seconds=elapsed,
             # A finished or stopped run has no remaining time to estimate.
             eta_seconds=(remaining * elapsed / iteration) if iteration > 0 and status is WorkerStatus.RUNNING else None,
@@ -226,7 +242,7 @@ class RealTrainingWorker:
         update = StatsUpdate(
             stats=stats,
             # A chart point needs a measured reward; without one there is no point.
-            chart=ChartPoint(iteration=stats.ppo_iteration, average_reward=0.0 if reward is None else reward),
+            chart=None if reward is None else ChartPoint(iteration=stats.ppo_iteration, average_reward=reward),
         )
         output_stream.write(encode_stats(update))
         output_stream.flush()
@@ -261,6 +277,7 @@ class RealTrainingWorker:
                 self._trainer.run(max_iterations=1)
                 if self._trainer.iteration >= self._target:
                     running = False
+                    self._end()
                     self._emit(output_stream, WorkerStatus.COMPLETED)
                 else:
                     self._emit(output_stream, WorkerStatus.RUNNING)
@@ -282,11 +299,13 @@ class RealTrainingWorker:
                 if self._started is None:
                     self._started = time.monotonic()
                 self._trainer.start()
+                self._begin()
                 running = True
                 self._emit(output_stream, WorkerStatus.RUNNING)
             elif command is Command.STOP:
                 if running:
                     running = False
+                    self._end()
                     self._trainer.stop()
                 self._emit(output_stream, WorkerStatus.STOPPED)
                 if not open_input:
@@ -365,6 +384,7 @@ def _run_real(args: argparse.Namespace) -> int:
         environment_steps=lambda: parts.controller.cumulative_timesteps,
         average_reward=lambda: _average_reward(trainer),
         environments=args.processes,
+        total_episodes=lambda: parts.backend.episodes,
     )
     try:
         worker.run()

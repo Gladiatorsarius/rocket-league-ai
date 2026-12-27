@@ -22,9 +22,9 @@ from rocket_league_ai.training.backend import RLGymBackend
 from rocket_league_ai.training.controller import (
     agent_controller_load_config,
     build_agent_controller,
-    library_output_on_stderr,
     load_agent_controller,
 )
+from rocket_league_ai.training.output import library_output_on_stderr
 
 
 class RunError(RuntimeError):

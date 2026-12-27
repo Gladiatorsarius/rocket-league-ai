@@ -8,9 +8,6 @@ around them and hands the controller its configuration.
 
 from __future__ import annotations
 
-import contextlib
-import sys
-from collections.abc import Iterator
 from typing import Any
 
 from rocket_league_ai.config.models import ExperimentConfig
@@ -21,22 +18,11 @@ from rocket_league_ai.training.learner import (
     build_metrics_logger,
     build_optimizers_factory,
 )
+from rocket_league_ai.training.output import library_output_on_stderr
 
 
 class ControllerError(RuntimeError):
     """The controller cannot be assembled or loaded."""
-
-
-@contextlib.contextmanager
-def library_output_on_stderr() -> Iterator[None]:
-    """Send the library's own printing to stderr while it works.
-
-    The library prints progress from its build, load and save calls. A training
-    worker's stdout carries protocol lines, so anything else written there would
-    be read as a malformed message.
-    """
-    with contextlib.redirect_stdout(sys.stderr):
-        yield
 
 
 def build_agent_controller(config: ExperimentConfig) -> Any:

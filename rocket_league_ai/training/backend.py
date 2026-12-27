@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from rocket_league_ai.training.output import library_output_on_stderr
 from rocket_league_ai.training.trainer import IterationResult
 
 
@@ -98,6 +99,7 @@ class RLGymBackend:
         self._read_metrics = read_metrics or _empty_metrics
         self._rounds = 0
         self._timesteps = 0
+        self._episodes = 0
         self._obs_data: Any = {}
         self._state_info: Any = {}
         self._closed = False
@@ -111,6 +113,10 @@ class RLGymBackend:
     @property
     def environment_steps(self) -> int:
         return self._timesteps
+
+    @property
+    def episodes(self) -> int:
+        return self._episodes
 
     @property
     def environments(self) -> int:
@@ -131,12 +137,15 @@ class RLGymBackend:
         ) = self._envs.collect_env_responses(self._obs_data, self._state_info)
 
         self._timesteps += collected
-        self._controller.handle_env_closes(env_close_reason_dict)
-        self._controller.process_timestep_data(timestep_data)
-        self._controller.set_space_types(env_spaces_data_dict)
-        self._rounds += 1
+        self._episodes += count_finished_episodes(timestep_data)
+        # A learning step reports its metrics by printing them.
+        with library_output_on_stderr():
+            self._controller.handle_env_closes(env_close_reason_dict)
+            self._controller.process_timestep_data(timestep_data)
+            self._controller.set_space_types(env_spaces_data_dict)
+            self._rounds += 1
 
-        procs_to_add, env_actions = self._controller.get_env_actions(env_obs_data_dict, env_state_info_dict)
+            procs_to_add, env_actions = self._controller.get_env_actions(env_obs_data_dict, env_state_info_dict)
         if len(env_actions) != len(env_obs_data_dict):
             raise BackendError(
                 "the agent controller must answer for every environment it was given: "

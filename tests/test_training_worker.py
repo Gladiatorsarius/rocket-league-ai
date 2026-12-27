@@ -451,3 +451,39 @@ def test_the_real_worker_reports_only_measured_numbers():
     assert updates[-1].stats.status is WorkerStatus.COMPLETED
     assert updates[-1].stats.total_environment_steps == 20
     assert trainer.started
+
+
+def test_an_unmeasured_reward_has_no_chart_point():
+    from io import StringIO
+
+    from rocket_league_ai.communication.protocol import Command, decode_stats, encode_command
+    from rocket_league_ai.training.worker import RealTrainingWorker
+
+    class FakeTrainer:
+        iteration = 0
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def run(self, max_iterations=None) -> int:
+            self.iteration += 1
+            return 1
+
+    worker = RealTrainingWorker(
+        FakeTrainer(),
+        target_iterations=1,
+        environment_steps=lambda: 5,
+        average_reward=lambda: None,
+        environments=1,
+        total_episodes=lambda: 2,
+    )
+    output = StringIO()
+
+    worker.run(input_stream=StringIO(encode_command(Command.START)), output_stream=output)
+
+    updates = [decode_stats(line) for line in output.getvalue().splitlines() if line.strip()]
+    assert all(update.chart is None for update in updates), "no point is charted without a measurement"
+    assert updates[-1].stats.total_episodes == 2
