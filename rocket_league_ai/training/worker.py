@@ -188,7 +188,7 @@ class RealTrainingWorker:
         environment_steps: Callable[[], int],
         average_reward: Callable[[], float | None],
         environments: int,
-        total_episodes: Callable[[], int] | None = None,
+        total_episodes: Callable[[], int],
     ) -> None:
         if target_iterations < 1:
             raise ValueError("target_iterations must be at least 1")
@@ -197,8 +197,7 @@ class RealTrainingWorker:
         self._environment_steps = environment_steps
         self._average_reward = average_reward
         self._environments = environments
-        self._total_episodes = total_episodes or (lambda: 0)
-        self._started: float | None = None
+        self._total_episodes = total_episodes
         self._running_since: float | None = None
         self._ran_for = 0.0
 
@@ -296,8 +295,6 @@ class RealTrainingWorker:
                 command = queued
 
             if command is Command.START and not running:
-                if self._started is None:
-                    self._started = time.monotonic()
                 self._trainer.start()
                 self._begin()
                 running = True
