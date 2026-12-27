@@ -27,6 +27,8 @@ from rocket_league_ai.gui.pages.configuration import ConfigurationPage
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
 from rocket_league_ai.gui.pages.experiments import ExperimentsPage
 from rocket_league_ai.gui.pages.logs import LogsPage
+from rocket_league_ai.gui.pages.models import ModelsPage
+from rocket_league_ai.gui.pages.rewards import RewardsPage
 from rocket_league_ai.gui.services import ExperimentRepository, LogService
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
@@ -94,7 +96,11 @@ class MainWindow(QMainWindow):
         self.configuration_page = ConfigurationPage(repository)
         self.experiments_page = ExperimentsPage(repository)
         self.logs_page = LogsPage(LogService(self.experiments_root))
+        self.models_page = ModelsPage(repository)
+        self.rewards_page = RewardsPage(repository)
         implemented: dict[str, QWidget] = {
+            "Rewards": self.rewards_page,
+            "Models / Networks": self.models_page,
             "Experiments": self.experiments_page,
             "Configuration": self.configuration_page,
             "Logs and Diagnostics": self.logs_page,
@@ -154,7 +160,7 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
         footer = QLabel(
-            "Milestone 3 · Dashboard, Configuration,\nExperiments, Logs and Diagnostics"
+            "Milestone 3 · Dashboard, Rewards, Models,\nExperiments, Configuration, Logs"
         )
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)

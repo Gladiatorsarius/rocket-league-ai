@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from rocket_league_ai.gui.services import ExperimentEntry, ExperimentRepository
 from rocket_league_ai.gui.widgets.common import StatusBadge
 
 
@@ -104,3 +106,56 @@ def not_implemented_panel(what: str, reason: str) -> QFrame:
     layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(detail)
     return frame
+
+
+class ExperimentSelector(QWidget):
+    """Pick one experiment directory; the page reads its configuration from it."""
+
+    selection_changed = pyqtSignal(str)
+
+    def __init__(self, repository: ExperimentRepository, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.repository = repository
+        self.entries: tuple[ExperimentEntry, ...] = ()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.combo = QComboBox()
+        self.combo.setMinimumWidth(240)
+        self.combo.currentTextChanged.connect(self._on_changed)
+        self.path_label = QLabel("")
+        self.path_label.setObjectName("detailCaption")
+        self.path_label.setWordWrap(True)
+        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.combo)
+        layout.addWidget(self.path_label, 1)
+
+    def refresh(self) -> tuple[ExperimentEntry, ...]:
+        self.entries = self.repository.entries()
+        names = [entry.name for entry in self.entries]
+        previous = self.combo.currentText()
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItems(names)
+        if previous in names:
+            self.combo.setCurrentText(previous)
+        self.combo.blockSignals(False)
+        self._update_path()
+        return self.entries
+
+    @property
+    def current_entry(self) -> ExperimentEntry | None:
+        name = self.combo.currentText()
+        for entry in self.entries:
+            if entry.name == name:
+                return entry
+        return None
+
+    def _on_changed(self, name: str) -> None:
+        del name
+        self._update_path()
+        self.selection_changed.emit(self.combo.currentText())
+
+    def _update_path(self) -> None:
+        entry = self.current_entry
+        self.path_label.setText(str(entry.config_path) if entry is not None else "No experiment selected.")

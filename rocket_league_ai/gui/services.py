@@ -16,8 +16,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from rocket_league_ai.ai.registry import DiscoveryError, NetworkEntry, discover_networks
 from rocket_league_ai.config.io import ConfigError, load_config
 from rocket_league_ai.config.models import ExperimentConfig
+from rocket_league_ai.rewards.registry import RewardEntry, discover_rewards
 
 #: Presets live beside the experiments and are not experiments themselves.
 PRESET_DIRECTORY = "presets"
@@ -257,3 +259,25 @@ def _modified(path: Path) -> datetime | None:
         return datetime.fromtimestamp(path.stat().st_mtime)
     except OSError:
         return None
+
+
+class NetworkRegistryService:
+    """Discovery of Actor and Critic implementations, as the registry reports it."""
+
+    def discover(self, search_paths: tuple[str, ...]) -> tuple[tuple[NetworkEntry, ...], str | None]:
+        """Return the discovered networks, or the error that stopped discovery."""
+        try:
+            return discover_networks(search_paths), None
+        except DiscoveryError as exc:
+            return (), str(exc)
+
+
+class RewardRegistryService:
+    """Discovery of reward components, as the registry reports it."""
+
+    def discover(self, search_paths: tuple[str, ...]) -> tuple[tuple[RewardEntry, ...], str | None]:
+        """Return the discovered components, or the error that stopped discovery."""
+        try:
+            return discover_rewards(search_paths), None
+        except DiscoveryError as exc:
+            return (), str(exc)
