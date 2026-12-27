@@ -37,6 +37,9 @@ from rocket_league_ai.gui.widgets.common import (
     ResourceBar,
     StatusBadge,
     TrendChart,
+    card,
+    divider,
+    eyebrow,
 )
 
 _STATUS_TONES = {
@@ -95,45 +98,6 @@ def _set_style_role(widget: QLabel, name: str) -> None:
 
 def _format_datetime(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M")
-
-
-def _card(
-    title: str, subtitle: str = "", chip: QLabel | None = None
-) -> tuple[QFrame, QVBoxLayout]:
-    card = QFrame()
-    card.setObjectName("card")
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(16, 14, 16, 14)
-    layout.setSpacing(10)
-
-    title_row = QHBoxLayout()
-    title_row.setSpacing(8)
-    title_label = QLabel(title)
-    title_label.setObjectName("sectionTitle")
-    title_row.addWidget(title_label)
-    if chip is not None:
-        title_row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
-    title_row.addStretch(1)
-    layout.addLayout(title_row)
-    if subtitle:
-        subtitle_label = QLabel(subtitle)
-        subtitle_label.setObjectName("sectionSubtitle")
-        subtitle_label.setWordWrap(True)
-        layout.addWidget(subtitle_label)
-    return card, layout
-
-
-def _eyebrow(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setObjectName("sectionEyebrow")
-    return label
-
-
-def _divider() -> QFrame:
-    divider = QFrame()
-    divider.setObjectName("divider")
-    divider.setFixedHeight(1)
-    return divider
 
 
 class NetworkCard(QFrame):
@@ -320,7 +284,7 @@ class DashboardPage(QWidget):
         return bar
 
     def _build_overview_card(self) -> QFrame:
-        card, layout = _card(
+        frame, layout = card(
             "Training overview",
             "Live metrics from the training process. Evaluation results are separated below.",
         )
@@ -371,13 +335,13 @@ class DashboardPage(QWidget):
             metrics_grid.addWidget(metric_card, index // 3, index % 3)
             metrics_grid.setColumnStretch(index % 3, 1)
         layout.addLayout(metrics_grid)
-        return card
+        return frame
 
     def _build_chart_and_evaluation_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(14)
 
-        chart_card, chart_layout = _card(
+        chart_card, chart_layout = card(
             "Recent training reward trend",
             "Training metric: average episode reward per PPO update. This is not an evaluation score.",
         )
@@ -385,12 +349,12 @@ class DashboardPage(QWidget):
         chart_layout.addWidget(self.reward_chart)
         row.addWidget(chart_card, 3)
 
-        evaluation_card, eval_layout = _card(
+        evaluation_card, eval_layout = card(
             "Evaluation metrics",
             "Separate from training metrics. Each evaluation is tied to a checkpoint and fixed evaluation settings.",
             chip=self._chip("evaluations"),
         )
-        eval_layout.addWidget(_eyebrow("LATEST EVALUATION"))
+        eval_layout.addWidget(eyebrow("LATEST EVALUATION"))
 
         latest_row = QHBoxLayout()
         latest_row.setSpacing(12)
@@ -417,9 +381,9 @@ class DashboardPage(QWidget):
             }
         )
         eval_layout.addWidget(self.latest_evaluation_grid)
-        eval_layout.addWidget(_divider())
+        eval_layout.addWidget(divider())
 
-        eval_layout.addWidget(_eyebrow("BEST EVALUATED CHECKPOINT"))
+        eval_layout.addWidget(eyebrow("BEST EVALUATED CHECKPOINT"))
         self.best_evaluated_checkpoint_label = QLabel("No best checkpoint yet")
         self.best_evaluated_checkpoint_label.setObjectName("detailValue")
         self.best_evaluated_checkpoint_label.setWordWrap(True)
@@ -436,12 +400,12 @@ class DashboardPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(14)
 
-        checkpoint_card, checkpoint_layout = _card(
+        checkpoint_card, checkpoint_layout = card(
             "Checkpoints",
             "Latest saved checkpoint and the checkpoint currently marked as best evaluated.",
             chip=self._chip("checkpoints"),
         )
-        checkpoint_layout.addWidget(_eyebrow("LATEST CHECKPOINT"))
+        checkpoint_layout.addWidget(eyebrow("LATEST CHECKPOINT"))
         self.latest_checkpoint_grid = DetailGrid(
             {
                 "checkpoint": "Checkpoint",
@@ -453,8 +417,8 @@ class DashboardPage(QWidget):
             }
         )
         checkpoint_layout.addWidget(self.latest_checkpoint_grid)
-        checkpoint_layout.addWidget(_divider())
-        checkpoint_layout.addWidget(_eyebrow("BEST CHECKPOINT"))
+        checkpoint_layout.addWidget(divider())
+        checkpoint_layout.addWidget(eyebrow("BEST CHECKPOINT"))
         self.best_checkpoint_summary_label = QLabel("No checkpoint marked as best")
         self.best_checkpoint_summary_label.setObjectName("detailValue")
         self.best_checkpoint_summary_label.setWordWrap(True)
@@ -466,7 +430,7 @@ class DashboardPage(QWidget):
         checkpoint_layout.addStretch(1)
         row.addWidget(checkpoint_card, 1)
 
-        resource_card, resource_layout = _card(
+        resource_card, resource_layout = card(
             "Processes & resources",
             "Observer usage is separate from training. Closing the observer does not stop training.",
             chip=self._chip("resources"),
@@ -497,8 +461,8 @@ class DashboardPage(QWidget):
         self.observer_process_detail_label.setWordWrap(True)
         resource_layout.addLayout(observer_row)
         resource_layout.addWidget(self.observer_process_detail_label)
-        resource_layout.addWidget(_divider())
-        resource_layout.addWidget(_eyebrow("RESOURCE USAGE"))
+        resource_layout.addWidget(divider())
+        resource_layout.addWidget(eyebrow("RESOURCE USAGE"))
 
         self.cpu_bar = ResourceBar("CPU")
         self.ram_bar = ResourceBar("RAM")
@@ -511,7 +475,7 @@ class DashboardPage(QWidget):
         return row
 
     def _build_networks_card(self) -> QFrame:
-        card, layout = _card(
+        frame, layout = card(
             "Active networks",
             "Discovered Actor and Critic implementations for the current experiment. "
             "Python modules remain the source of truth.",
@@ -524,10 +488,10 @@ class DashboardPage(QWidget):
         networks_row.addWidget(self.actor_network_card, 1)
         networks_row.addWidget(self.critic_network_card, 1)
         layout.addLayout(networks_row)
-        return card
+        return frame
 
     def _build_rewards_card(self) -> QFrame:
-        card, layout = _card(
+        frame, layout = card(
             "Reward components",
             "Discovered reward functions. Contribution is the signed weighted average per episode; "
             "share is relative to the signed total of all enabled components.",
@@ -566,10 +530,10 @@ class DashboardPage(QWidget):
         self.dominant_reward_warning.setWordWrap(True)
         self.dominant_reward_warning.setVisible(False)
         layout.addWidget(self.dominant_reward_warning)
-        return card
+        return frame
 
     def _build_events_card(self) -> QFrame:
-        card, layout = _card(
+        frame, layout = card(
             "Recent events",
             "Recent activity and errors from training, evaluation, observer, and GUI processes.",
             chip=self._chip("events"),
@@ -577,7 +541,7 @@ class DashboardPage(QWidget):
         self.events_layout = QVBoxLayout()
         self.events_layout.setSpacing(6)
         layout.addLayout(self.events_layout)
-        return card
+        return frame
 
     @property
     def demo_chips(self) -> dict[str, QLabel]:

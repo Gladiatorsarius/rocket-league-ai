@@ -23,8 +23,18 @@ from PyQt6.QtWidgets import (
 from rocket_league_ai.communication.protocol import Command
 from rocket_league_ai.dashboard.fake_data import FakeDashboardSource
 from rocket_league_ai.dashboard.models import DashboardDataSource, SourceNotReady
+from rocket_league_ai.gui.pages.analytics import AnalyticsPage
+from rocket_league_ai.gui.pages.checkpoints import CheckpointsPage
+from rocket_league_ai.gui.pages.configuration import ConfigurationPage
 from rocket_league_ai.gui.pages.dashboard import DashboardPage
+from rocket_league_ai.gui.pages.evaluation import EvaluationPage
+from rocket_league_ai.gui.pages.experiments import ExperimentsPage
+from rocket_league_ai.gui.pages.logs import LogsPage
+from rocket_league_ai.gui.pages.models import ModelsPage
+from rocket_league_ai.gui.pages.rewards import RewardsPage
+from rocket_league_ai.gui.pages.training import TrainingPage
 from rocket_league_ai.gui.pages.viewer import ViewerPage
+from rocket_league_ai.gui.services import ExperimentRepository, LogService
 from rocket_league_ai.gui.styles.theme import STYLESHEET
 from rocket_league_ai.gui.widgets.common import StatusBadge
 from rocket_league_ai.observer.service import ObserverProcessService
@@ -53,12 +63,14 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         data_source: DashboardDataSource | None = None,
+        experiments_root: str | Path | None = None,
         observer_service: ObserverProcessService | None = None,
     ) -> None:
         super().__init__()
         self.data_source: DashboardDataSource = (
             data_source if data_source is not None else WorkerProcessSource()
         )
+        self.experiments_root = Path(experiments_root) if experiments_root is not None else Path("experiments")
         self.observer_service = observer_service if observer_service is not None else ObserverProcessService()
         self.last_refresh_error: Exception | None = None
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -89,6 +101,28 @@ class MainWindow(QMainWindow):
         self.dashboard.open_logs_requested.connect(lambda: self.show_page("Logs and Diagnostics"))
         self.pages_stack.addWidget(self.dashboard)
 
+        repository = ExperimentRepository(self.experiments_root)
+        self.configuration_page = ConfigurationPage(repository)
+        self.experiments_page = ExperimentsPage(repository)
+        self.logs_page = LogsPage(LogService(self.experiments_root))
+        self.models_page = ModelsPage(repository)
+        self.rewards_page = RewardsPage(repository)
+        self.training_page = TrainingPage(repository, self.data_source)
+        self.analytics_page = AnalyticsPage(repository)
+        self.checkpoints_page = CheckpointsPage(repository)
+        self.evaluation_page = EvaluationPage(repository)
+        implemented: dict[str, QWidget] = {
+            "Training": self.training_page,
+            "Analytics": self.analytics_page,
+            "Checkpoints": self.checkpoints_page,
+            "Evaluation": self.evaluation_page,
+            "Rewards": self.rewards_page,
+            "Models / Networks": self.models_page,
+            "Experiments": self.experiments_page,
+            "Configuration": self.configuration_page,
+            "Logs and Diagnostics": self.logs_page,
+        }
+
         self.viewer = ViewerPage()
         self.viewer.start_requested.connect(self._on_observer_start)
         self.viewer.stop_requested.connect(self._on_observer_stop)
@@ -101,8 +135,10 @@ class MainWindow(QMainWindow):
             if name == VIEWER_PAGE:
                 self.pages_stack.addWidget(self.viewer)
                 continue
-            page = self._build_placeholder_page(name)
-            self.placeholder_pages[name] = page
+            page = implemented.get(name)
+            if page is None:
+                page = self._build_placeholder_page(name)
+                self.placeholder_pages[name] = page
             self.pages_stack.addWidget(page)
 
         root_layout.addWidget(self.pages_stack, 1)
@@ -157,7 +193,10 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
-        footer = QLabel("Milestone 2 · Dashboard\nGUI + simulated training worker process")
+        footer = QLabel(
+            "Milestone 3 · Training, Rewards, Models, Checkpoints, Analytics,\n"
+            "Evaluation, Experiments, Configuration, Logs"
+        )
         footer.setObjectName("sidebarFooter")
         footer.setWordWrap(True)
         layout.addWidget(footer)
@@ -173,8 +212,8 @@ class MainWindow(QMainWindow):
         title.setObjectName("pageTitle")
         badge = StatusBadge("Not implemented in this milestone", "warning")
         description = QLabel(
-            "Only the Dashboard is implemented in this milestone. "
-            "This page is reserved for a later phase and shows no fake functionality."
+            "This page is not implemented in this milestone. "
+            "It is reserved for a later phase and shows no fake functionality."
         )
         description.setObjectName("pageSubtitle")
         description.setWordWrap(True)
@@ -329,6 +368,11 @@ def main(argv: list[str] | None = None) -> int:
         help="show the static fake demo snapshot without starting a training worker",
     )
     parser.add_argument(
+        "--experiments-root",
+        default="experiments",
+        help="directory the configuration, experiment and log pages read from",
+    )
+    parser.add_argument(
         "--experiment",
         default=None,
         help="experiment directory the observer watches for published checkpoints",
@@ -337,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app([sys.argv[0]])
     window = MainWindow(
         data_source=FakeDashboardSource() if args.demo else None,
+        experiments_root=args.experiments_root,
         observer_service=ObserverProcessService(
             experiment_root=Path(args.experiment) if args.experiment else None
         ),
