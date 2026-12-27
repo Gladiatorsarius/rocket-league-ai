@@ -1,3 +1,18 @@
+# Where you write your code
+
+Three files are yours, and the app runs with all three empty:
+
+| What | File | What to define |
+| --- | --- | --- |
+| Actor and critic | `rocket_league_ai/ai/networks.py` | `build_actor(obs_dim, action_dim)` and `build_critic(obs_dim)`, each returning a torch `nn.Module` |
+| Reward components | `rocket_league_ai/rewards/defaults.py` | classes carrying `name` and `category`, callable with `(state, shared_info)` |
+| PPO parameter values | `rocket_league_ai/training/ppo.py` | the `PPO_PARAMETERS` dict, by the learner's own parameter names |
+
+Each file explains the exact signature, how it is found, and what the app does
+while it is empty: the networks and rewards pages say not written yet, training
+refuses to start without a reward, and the learner's own defaults apply until
+you set a PPO value.
+
 # Rocket League AI
 
 Rocket League AI project for:

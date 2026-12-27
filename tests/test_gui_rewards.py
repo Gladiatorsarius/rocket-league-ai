@@ -133,7 +133,9 @@ def test_an_empty_registry_is_reported_as_empty(qapp, experiments_root: Path, tm
 
 
 def test_no_search_paths_is_an_honest_empty_state(qapp, experiments_root: Path):
-    make_experiment(experiments_root, "baseline", RewardConfig())
+    # An experiment can still name no search paths, even though the default now
+    # points at the package's own rewards directory.
+    make_experiment(experiments_root, "baseline", RewardConfig(search_paths=()))
     page = RewardsPage(ExperimentRepository(experiments_root))
     page.show()
     qapp.processEvents()
