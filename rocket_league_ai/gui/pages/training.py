@@ -12,6 +12,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QWidget
 
 from rocket_league_ai.communication.messages import COMMANDS
+from rocket_league_ai.config.models import CheckpointConfig
 from rocket_league_ai.dashboard.models import DashboardDataSource, DashboardSnapshot, SourceNotReady
 from rocket_league_ai.gui.pages.dashboard import format_duration
 from rocket_league_ai.gui.pages.scaffold import ExperimentSelector, PageScaffold, not_implemented_panel
@@ -19,6 +20,23 @@ from rocket_league_ai.gui.services import ExperimentEntry, ExperimentRepository
 from rocket_league_ai.gui.widgets.common import DetailGrid, card
 
 _PROTOCOL_COLUMNS = ("Command", "Payload", "State")
+
+
+#: The commands a process actually acts on today. The rest are in the protocol and do
+#: nothing yet, and the page says so rather than implying the whole set works.
+EXECUTED_COMMANDS = frozenset(
+    {"start_training", "stop_training", "start_evaluation", "cancel_evaluation"}
+)
+
+
+def _checkpoint_cadence(checkpoints: CheckpointConfig) -> str:
+    """How often a run saves a checkpoint, and how many it keeps."""
+    keeping = (
+        "keeping all of them"
+        if checkpoints.keep_latest == 0
+        else f"keeping the latest {checkpoints.keep_latest}"
+    )
+    return f"every {checkpoints.every_iterations:,} iterations, {keeping}"
 
 
 def _ppo_values_in_effect(config_overrides: dict, trajectory_overrides: dict | None = None) -> str:
@@ -107,6 +125,8 @@ class TrainingPage(PageScaffold):
         self.plan_grid = DetailGrid(
             {
                 "target": "Target iterations",
+                "timesteps": "Timesteps per iteration",
+                "checkpoints": "Checkpoint cadence",
                 "environments": "Parallel environments",
                 "device": "Device",
                 "seed": "Seed",
@@ -127,8 +147,8 @@ class TrainingPage(PageScaffold):
     def _build_protocol_card(self) -> QWidget:
         frame, layout = card(
             "Protocol v2 commands",
-            "The command set the supervisor protocol defines. None of these is executed by a process in "
-            "this milestone, so none is offered as a control on this page.",
+            "The command set the supervisor protocol defines, and which of them a process acts on. "
+            "Only the executed ones are offered as controls on this page.",
         )
         self.protocol_table = QTableWidget(0, len(_PROTOCOL_COLUMNS))
         self.protocol_table.setHorizontalHeaderLabels(list(_PROTOCOL_COLUMNS))
@@ -147,7 +167,12 @@ class TrainingPage(PageScaffold):
         self.protocol_table.setRowCount(len(COMMANDS))
         for row, (name, payload) in enumerate(sorted(COMMANDS.items())):
             fields = ", ".join(sorted(payload)) or "none"
-            for column, text in enumerate((name, fields, "declared, not executed")):
+            state = (
+                "executed by the supervisor"
+                if name in EXECUTED_COMMANDS
+                else "declared, not executed"
+            )
+            for column, text in enumerate((name, fields, state)):
                 item = QTableWidgetItem(text)
                 if column == 2:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -183,6 +208,8 @@ class TrainingPage(PageScaffold):
         self.plan_grid.set_values(
             {
                 "target": f"{training.target_iterations:,}",
+                "timesteps": f"{training.timesteps_per_iteration:,}",
+                "checkpoints": _checkpoint_cadence(config.checkpoints),
                 "environments": f"{training.parallel_envs:,}",
                 "device": training.device,
                 "seed": "not set" if training.seed is None else str(training.seed),
