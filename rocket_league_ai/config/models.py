@@ -132,7 +132,23 @@ class PPOConfig:
 class TrainingConfig:
     target_iterations: int = 1000
     #: Timesteps one learner iteration collects before it updates the networks.
-    timesteps_per_iteration: int = 50_000
+    #:
+    #: 2048 is the smallest value that still gives the learner a full batch to
+    #: update on, and it is what a default run needs: the learner only updates
+    #: once it has collected this many agent-timesteps, and only changes weights
+    #: when it has a full `batch_size` of samples (1024 in training/ppo.py). At
+    #: the collection rate a 1v1 run reaches on a CPU (a handful of
+    #: agent-timesteps per collection round per environment process), a larger
+    #: value means the first update arrives after thousands of rounds, and the
+    #: run looks like it trains while reporting no PPO numbers at all.
+    #: Raising it (8192, 50000) makes each update see more of the game, which is
+    #: more stable and much slower to report anything; lowering it (1024) updates
+    #: more often and needs `batch_size` lowered with it.
+    timesteps_per_iteration: int = 2048
+    #: How many environment processes collect in parallel. Each is a separate
+    #: RocketSim process, so this is bounded by cores and memory rather than by
+    #: the learner. 8 is what a typical desktop runs without the physics
+    #: processes competing for the same cores.
     parallel_envs: int = 8
     device: str = "cpu"
     seed: int | None = None

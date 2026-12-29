@@ -380,6 +380,40 @@ QHeaderView::section {
 QTableWidget::item {
     padding: 5px 7px;
 }
+QListWidget {
+    background-color: $table_bg;
+    alternate-background-color: $table_alt_bg;
+    border: 1px solid $card_border;
+    border-radius: 7px;
+    color: $table_text;
+    font-size: 12px;
+    outline: none;
+    selection-background-color: $table_selection_bg;
+    selection-color: $table_selection_text;
+}
+QListWidget::item {
+    padding: 6px 8px;
+}
+QListWidget::item:hover {
+    background-color: $table_alt_bg;
+}
+QListWidget::item:selected {
+    background-color: $table_selection_bg;
+    color: $table_selection_text;
+}
+QLineEdit {
+    background-color: $button_bg;
+    color: $button_text;
+    border: 1px solid $button_border;
+    border-radius: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    selection-background-color: $table_selection_bg;
+    selection-color: $table_selection_text;
+}
+QLineEdit:focus {
+    border-color: $button_hover_border;
+}
 QSpinBox, QDoubleSpinBox {
     background-color: $button_bg;
     color: $button_text;

@@ -17,6 +17,7 @@ the owner's file. This module only reads, checks and applies them.
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import random
 import sys
@@ -130,17 +131,139 @@ def check_packs(packs: Sequence[TrainingPack]) -> tuple[TrainingPack, ...]:
 
 
 def packs_file() -> Path:
-    """The file the owner writes the packs in."""
+    """The file the owner writes the packs in by hand."""
     return Path(__file__).with_name("packs.py")
 
 
-def load_packs(path: str | Path | None = None) -> tuple[TrainingPack, ...]:
-    """The packs in the owner's file, checked.
+#: The file the visual builder writes. A run uses it when it exists, and falls
+#: back to `packs.py` when it does not, so a set built on the page is what the
+#: next training run starts from without editing any Python.
+PACKS_JSON_NAME = "packs.json"
 
-    No packs is a valid answer: the run then starts every episode at a kickoff,
-    which is what the environment did before packs existed.
+#: Every field a pack can be written with. Anything else in a file is refused by
+#: name rather than ignored, so a misspelled key cannot quietly do nothing.
+PACK_FIELDS: frozenset[str] = frozenset(
+    {
+        "name",
+        "weight",
+        "car",
+        "teammates",
+        "opponents",
+        "ball",
+        "ball_velocity",
+        "spread",
+        "velocity_spread",
+        "boost",
+    }
+)
+
+
+def packs_json_file() -> Path:
+    """The file the visual builder saves the packs to."""
+    return packs_file().with_name(PACKS_JSON_NAME)
+
+
+def pack_to_dict(pack: TrainingPack) -> dict[str, Any]:
+    """One pack as plain JSON data, with every position as a list."""
+    return {
+        "name": pack.name,
+        "weight": pack.weight,
+        "car": list(pack.car),
+        "teammates": [list(position) for position in pack.teammates],
+        "opponents": [list(position) for position in pack.opponents],
+        "ball": list(pack.ball),
+        "ball_velocity": list(pack.ball_velocity),
+        "spread": pack.spread,
+        "velocity_spread": pack.velocity_spread,
+        "boost": pack.boost,
+    }
+
+
+def pack_from_dict(data: Any, index: int = 0) -> TrainingPack:
+    """One pack read back from JSON data, or an error naming what is wrong."""
+    if not isinstance(data, dict):
+        raise PackError(f"pack {index} must be an object, not a {type(data).__name__}")
+    unknown = sorted(set(data) - PACK_FIELDS)
+    if unknown:
+        raise PackError(f"pack {index} has unknown field(s) {', '.join(unknown)}")
+    if "name" not in data:
+        raise PackError(f"pack {index} has no name")
+    defaults = TrainingPack(name=str(data["name"]))
+    return TrainingPack(
+        name=str(data["name"]),
+        weight=float(data.get("weight", defaults.weight)),
+        car=_vector(data.get("car", defaults.car), f"pack {index}: car"),
+        teammates=_vectors(data.get("teammates", defaults.teammates), f"pack {index}: teammates"),
+        opponents=_vectors(data.get("opponents", defaults.opponents), f"pack {index}: opponents"),
+        ball=_vector(data.get("ball", defaults.ball), f"pack {index}: ball"),
+        ball_velocity=_vector(data.get("ball_velocity", defaults.ball_velocity), f"pack {index}: ball_velocity"),
+        spread=float(data.get("spread", defaults.spread)),
+        velocity_spread=float(data.get("velocity_spread", defaults.velocity_spread)),
+        boost=float(data.get("boost", defaults.boost)),
+    )
+
+
+def _vector(value: Any, label: str) -> Vector:
+    if not _is_vector(value):
+        raise PackError(f"{label} must be three numbers, (x, y, z)")
+    return (float(value[0]), float(value[1]), float(value[2]))
+
+
+def _vectors(value: Any, label: str) -> tuple[Vector, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise PackError(f"{label} must be a list of positions")
+    return tuple(_vector(item, f"{label}[{index}]") for index, item in enumerate(value))
+
+
+def packs_to_json(packs: Sequence[TrainingPack]) -> dict[str, Any]:
+    """The packs as the document the builder writes."""
+    return {"version": 1, "packs": [pack_to_dict(pack) for pack in check_packs(packs)]}
+
+
+def packs_from_json(data: Any) -> tuple[TrainingPack, ...]:
+    """The packs in a builder document, checked."""
+    if not isinstance(data, dict):
+        raise PackError(f"the packs file must hold an object, not a {type(data).__name__}")
+    version = data.get("version", 1)
+    if version != 1:
+        raise PackError(f"this app reads version 1 of the packs file, not {version!r}")
+    raw = data.get("packs")
+    if not isinstance(raw, list):
+        raise PackError("the packs file needs a 'packs' list")
+    return check_packs([pack_from_dict(item, index) for index, item in enumerate(raw)])
+
+
+def save_packs(packs: Sequence[TrainingPack], path: str | Path | None = None) -> Path:
+    """Write the packs the builder holds, checked first, and say where they landed.
+
+    The write goes to a temporary file and is renamed into place, so a run that
+    starts while the page saves never reads half a file.
     """
-    module = _import_packs_file(Path(path) if path is not None else packs_file())
+    target = Path(path) if path is not None else packs_json_file()
+    document = packs_to_json(packs)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    return target
+
+
+def load_packs(path: str | Path | None = None) -> tuple[TrainingPack, ...]:
+    """The packs a run starts from, checked.
+
+    With no path, the builder's `packs.json` wins when it exists and the owner's
+    `packs.py` is used when it does not. No packs is a valid answer: the run then
+    starts every episode at a kickoff, which is what the environment did before
+    packs existed.
+    """
+    if path is None:
+        built = packs_json_file()
+        if built.is_file():
+            return _load_packs_json(built)
+        path = packs_file()
+    elif Path(path).suffix.lower() == ".json":
+        return _load_packs_json(Path(path))
+    module = _import_packs_file(Path(path))
     packs = getattr(module, "PACKS", None)
     if packs is None:
         raise PackError(f"{module.__file__} has no PACKS list")
@@ -150,6 +273,20 @@ def load_packs(path: str | Path | None = None) -> tuple[TrainingPack, ...]:
         if not isinstance(pack, TrainingPack):
             raise PackError(f"PACKS[{index}] in {module.__file__} is a {type(pack).__name__}, not a TrainingPack")
     return check_packs(packs)
+
+
+def _load_packs_json(path: Path) -> tuple[TrainingPack, ...]:
+    """The packs in a JSON document, or an error naming the file and the reason."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise PackError(f"cannot read the training packs from {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise PackError(f"cannot parse the training packs in {path}: {exc}") from exc
+    try:
+        return packs_from_json(data)
+    except PackError as exc:
+        raise PackError(f"{path}: {exc}") from exc
 
 
 def _import_packs_file(path: Path) -> ModuleType:

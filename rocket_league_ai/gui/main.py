@@ -32,6 +32,7 @@ from rocket_league_ai.gui.pages.evaluation import EvaluationPage
 from rocket_league_ai.gui.pages.experiments import ExperimentsPage
 from rocket_league_ai.gui.pages.logs import LogsPage
 from rocket_league_ai.gui.pages.models import ModelsPage
+from rocket_league_ai.gui.pages.packs import PacksPage
 from rocket_league_ai.gui.pages.rewards import RewardsPage
 from rocket_league_ai.gui.pages.rlbot import RLBotPage
 from rocket_league_ai.gui.pages.training import TrainingPage
@@ -53,6 +54,7 @@ NAV_LABELS = {
 PAGE_NAMES = (
     "Dashboard",
     "Training",
+    "Training Packs",
     "Rewards",
     "Models / Networks",
     "Checkpoints",
@@ -121,6 +123,7 @@ class MainWindow(QMainWindow):
         self.logs_page = LogsPage(LogService(self.experiments_root))
         self.models_page = ModelsPage(repository)
         self.rewards_page = RewardsPage(repository)
+        self.packs_page = PacksPage()
         self.training_page = TrainingPage(repository, self.data_source)
         self.training_page.selector.selection_changed.connect(self._select_experiment)
         # The selector already shows an experiment, so that is the one Start trains.
@@ -141,6 +144,7 @@ class MainWindow(QMainWindow):
             "Checkpoints": self.checkpoints_page,
             "Evaluation": self.evaluation_page,
             "Rewards": self.rewards_page,
+            "Training Packs": self.packs_page,
             "Models / Networks": self.models_page,
             "Experiments": self.experiments_page,
             "Configuration": self.configuration_page,
