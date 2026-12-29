@@ -73,11 +73,92 @@ from typing import Any
 
 from rocket_league_ai.config.models import PPOConfig
 
-#: PPO parameter values, by the learner's own names. Empty means library defaults.
-PPO_PARAMETERS: dict[str, Any] = {}
+#: PPO parameter values, by the learner's own names.
+#:
+#: These ship with a working set, chosen so that a default run actually updates
+#: its weights. Every number is explained below it, including what raising or
+#: lowering it changes. An empty dict would be valid too, and would mean the
+#: library's own defaults.
+PPO_PARAMETERS: dict[str, Any] = {
+    # How many collected steps one gradient step sees. It has to be at or below
+    # `timesteps_per_iteration` (2048 by default), or the learner collects a
+    # round, finds less than a full batch of samples and never updates: the run
+    # then looks like it trains and reports no PPO numbers at all. 1024 is half
+    # a round, so every round yields exactly two full batches. Raising it
+    # towards 2048 halves the number of gradient steps per round and makes each
+    # one quieter; lowering it (256, 512) gives more, noisier steps per round.
+    "batch_size": 1024,
+    # How many passes over the same batch each round makes. Every pass is more
+    # gradient steps on data already collected, so more epochs means more
+    # learning per step of game time. 2 is conservative: with a batch of 1024
+    # from a policy that is still bad, a third pass starts fitting the batch's
+    # noise. Raising it (4, 10) learns faster per round and risks the policy
+    # drifting away from the one that collected the data; lowering it to 1 makes
+    # each round almost a single policy-gradient step.
+    "n_epochs": 2,
+    # How many pieces a batch is split into for the gradient steps. 2 means two
+    # steps of 512 per epoch. More minibatches (4, 8) is more, smaller steps and
+    # a quieter gradient; fewer (1) is one big step per epoch.
+    "n_minibatches": 2,
+    # Weight on the entropy bonus, which pushes the policy away from being
+    # certain. 0.01 keeps a little exploration going: at 0 the policy can become
+    # deterministic early, before it has found the goal, and never recover.
+    # Raising it (0.05) explores longer and never quite commits; 0 removes it.
+    "ent_coef": 0.01,
+    # PPO's leash: a step whose action probability moved by more than a factor of
+    # 1.2 (or less than 1/1.2) contributes nothing to the policy loss, so one
+    # update cannot wreck the policy. Raising it (0.3) allows bigger changes per
+    # update and can fall off a cliff; lowering it (0.1) is very conservative.
+    "clip_range": 0.2,
+    # Gradients are clipped to this length before each optimizer step. 0.5 is the
+    # usual value for PPO: it stops a single surprising batch from taking a huge
+    # step. Raising it (1.0) lets big steps through; lowering it (0.1) slows
+    # learning down.
+    "max_grad_norm": 0.5,
+    # Whether advantages are normalized to mean 0 and spread 1 before the update.
+    # True makes the step size independent of how big the rewards happen to be,
+    # which is what lets the reward weights be changed without retuning the
+    # learning rate. False leaves the raw scale in, and then a goal worth 10 is
+    # ten times the gradient of a goal worth 1.
+    "advantage_standardization": True,
+    # A separate learning rate per network, which is how this library separates
+    # them. The actor at 3e-4 is the standard PPO value for a small MLP. The
+    # critic at 1e-3 is faster because its job (predicting the return) is easier
+    # and it is useful sooner when it is right. Raising the actor's rate (1e-3)
+    # learns faster until the policy collapses to one action; lowering it (1e-4)
+    # is safer and needs proportionally more steps.
+    "optimizer_named_parameter_group_kwargs": {
+        "actor": {"lr": 3e-4},
+        "critic": {"lr": 1e-3},
+    },
+}
 
 #: Trajectory processor values: gamma, lmbda and what shapes the returns.
-TRAJECTORY_PROCESSOR_PARAMETERS: dict[str, Any] = {}
+TRAJECTORY_PROCESSOR_PARAMETERS: dict[str, Any] = {
+    # The discount: a reward one step later is worth gamma times as much as one
+    # now. 0.99 means the bot still cares about roughly the next 100 steps
+    # (1/(1-gamma)). Raising it (0.997) makes it value a goal that is seconds
+    # away, which is what a real match needs, at the price of much noisier
+    # advantages; lowering it (0.95) makes it short sighted and it trades a
+    # conceded goal for an immediate touch.
+    "gamma": 0.99,
+    # How much GAE trusts the critic's later estimates over the rewards actually
+    # seen: 1.0 is plain Monte-Carlo returns (unbiased, high variance), 0.0 is
+    # one-step TD (low variance, biased by the critic's errors). 0.95 is the
+    # usual middle. Raising it makes the advantages noisier; lowering it makes
+    # them depend more on a critic that is still bad early in training.
+    "lmbda": 0.95,
+    # Whether returns are normalized across the batch before the update. True for
+    # the same reason as advantage_standardization: it keeps the step size
+    # independent of the reward scale.
+    "standardize_rewards": True,
+    # Returns are clipped to this magnitude. 10 is one goal's weight: it stops a
+    # single long episode with several goals from producing a return the critic
+    # spends the rest of the run chasing. Raising it (100) removes most of the
+    # clipping; lowering it (1) flattens the difference between one goal and
+    # five.
+    "reward_clip": 10.0,
+}
 
 #: The trajectory processor's accepted names, written out for the same reason as
 #: KNOWN_PARAMETERS: importing it pulls torch into whichever process asks.

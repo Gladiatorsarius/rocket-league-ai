@@ -71,7 +71,7 @@ def test_the_plan_comes_from_the_configuration_file(qapp, experiments_root: Path
     assert values["environments"] == "4"
     assert values["device"] == "cuda"
     assert values["seed"] == "7"
-    assert values["ppo"] == "clip_range=0.2"
+    assert "clip_range=0.2" in values["ppo"], "the experiment's own value is shown"
     assert values["episodes"] == "12"
     assert "kickoff" in values["packs"], "the page names the packs the run mixes"
     assert "no problems" in page.plan_badge.text()

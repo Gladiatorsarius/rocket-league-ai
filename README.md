@@ -1,18 +1,41 @@
-# Where you write your code
+# Where you change the bot
 
-Four files are yours, and the app runs with all four as they ship:
+Four files decide what the bot learns and how. All four ship working, so a run
+trains out of the box, and every number in them is commented with what it does
+and what raising or lowering it changes:
 
 | What | File | What to define |
 | --- | --- | --- |
-| Actor and critic | `rocket_league_ai/ai/networks.py` | `build_actor(obs_dim, action_dim)` and `build_critic(obs_dim)`, each returning a torch `nn.Module` |
-| Reward components | `rocket_league_ai/rewards/defaults.py` | classes carrying `name` and `category`, callable with `(state, shared_info)` |
-| PPO parameter values | `rocket_league_ai/training/ppo.py` | the `PPO_PARAMETERS` dict, by the learner's own parameter names |
-| Training packs | `rocket_league_ai/environment/packs.py` | `PACKS`, the starting setups a run mixes: kickoff, ground shot, empty goal and air ball ship as examples |
+| Actor and critic | `rocket_league_ai/ai/networks.py` | `build_actor(obs_dim, action_dim)` and `build_critic(obs_dim)`, each returning a torch `nn.Module`. Ships a 172 -> 512 -> 512 -> 90 actor and a 172 -> 512 -> 512 -> 1 critic |
+| Reward components | `rocket_league_ai/rewards/defaults.py` | classes carrying `name` and `category`, callable with `(state, shared_info)`. Ships a goal reward, a ball-touch reward and a ball-towards-goal reward |
+| PPO parameter values | `rocket_league_ai/training/ppo.py` | the `PPO_PARAMETERS` dict, by the learner's own parameter names, and the trajectory processor's gamma and lambda |
+| Training packs | `rocket_league_ai/environment/packs.py` | `PACKS`, the starting setups a run mixes: kickoff, ground shot, empty goal and air ball ship as examples. The Training Packs page builds these by dragging instead of typing coordinates |
 
-Each file explains the exact signature, how it is found, and what the app does
-while it is empty: the networks and rewards pages say not written yet, training
-refuses to start without a reward, and the learner's own defaults apply until
-you set a PPO value.
+A file you empty is not a broken app: the networks and rewards pages say not
+written yet, training refuses to start without a reward, and the learner's own
+defaults apply until you set a PPO value.
+
+## The numbers, in one place
+
+Every value below is also commented where it lives, with the trade-off in both
+directions. They are starting points, not a recipe: change one at a time and
+watch the run.
+
+| Number | Value | What it decides |
+| --- | --- | --- |
+| Observation width | 172 | Three cars per team at 46 numbers each, plus 34 shared numbers. The same width for 1v1 and 3v3, so a checkpoint survives a layout change |
+| Action count | 90 | The lookup table's 90 combinations of throttle, steer, pitch, yaw, roll, jump, boost and handbrake |
+| Hidden width | 512 | Two tanh layers in each network. Bigger sees finer judgement and costs proportionally more per step |
+| Logit gain | 0.01 | Starts the policy near uniform over the 90 actions, so PPO's ratio starts at 1 |
+| `timesteps_per_iteration` | 2048 | Agent-timesteps one collection round must reach before the learner updates. The first wall: too big and a run reports no PPO numbers at all |
+| `batch_size` | 1024 | Samples per gradient step. Has to be at or below `timesteps_per_iteration` or the learner never has a full batch |
+| `n_epochs` / `n_minibatches` | 2 / 2 | Two passes over the batch, two pieces each: four gradient steps per round |
+| `gamma` / `lmbda` | 0.99 / 0.95 | How far the return looks ahead (about 100 steps) and how much GAE trusts the critic |
+| `clip_range` | 0.2 | PPO's leash: a step that moves an action's probability by more than 1.2x contributes nothing |
+| `max_grad_norm` | 0.5 | Gradients are clipped to this length before each optimizer step |
+| Learning rate | 3e-4 actor, 1e-3 critic | Adam's step size, per network |
+| Reward weights | 10 goal, 1 touch (0.05 per touch), 1 shaping (0.002 per step at top speed) | A goal is worth ten games of touching the ball, which is what keeps the shaping rewards from outvoting it |
+| `parallel_envs` | 8 | Physics processes collecting at once. Each is a separate RocketSim process, bounded by cores and memory |
 
 # Rocket League AI
 
@@ -21,7 +44,7 @@ Rocket League AI project for:
 - RLBot bots inside Rocket League.
 - RLGym Rocket League physics simulation.
 - RLViser live physics rendering.
-- ML/AI learning is planned; no training implementation is included yet.
+- Training through RLGym and rlgym-learn, with the actor, critic, rewards and PPO values in the four files above.
 
 ## Training packs
 
@@ -38,8 +61,20 @@ cars per team and the same network plays all of them. Evaluation and the observe
 still start at a kickoff, so checkpoints are compared and watched from the same
 start every time.
 
-A checkpoint trained before this (an observation of 92 for 1v1) no longer
-matches: the input is now 172 wide whatever the layout.
+A checkpoint trained before packs existed (an observation of 92 for 1v1) no
+longer matches: the input is now 172 wide whatever the layout.
+
+### Building a pack on the field
+
+The Training Packs page in the app draws the field from above. Drag the ball,
+your car, teammates and opponents; drag the green arrow tip to set the ball's
+starting speed; set weight, spread and boost on the right. Every pack is checked
+before it is saved, so a pack the trainer cannot use cannot be written.
+
+Saving writes `rocket_league_ai/environment/packs.json`, and a run prefers that
+file over `packs.py` when it exists. Delete it and the run goes back to the
+Python list. The page loads whichever of the two a run would use, so the first
+save is an edit of what is already there rather than a blank field.
 
 ## Development
 
@@ -52,49 +87,29 @@ uv run mypy          # type check
 CI runs the same three commands on every push to `main` and on every pull
 request (`.github/workflows/ci.yml`).
 
-## Dashboard GUI (milestone 2)
+## The app
 
 ```bash
-uv run python -m rocket_league_ai          # live simulated worker process
-uv run python -m rocket_league_ai --demo   # static fake demo snapshot
+uv run python -m rocket_league_ai          # the training control center
+uv run python -m rocket_league_ai --demo   # static demo data, no worker
 ```
 
-Only the Dashboard page is implemented in this milestone. The GUI runs in one
-Python process and starts a separate simulated training worker process
-(`uv run python -m rocket_league_ai.training.worker`). The GUI never trains
-in-process: it sends commands to the worker and displays streamed stats.
+The window has one page per job: Dashboard (live run), Training (start, stop,
+resume), Training Packs (the builder above), Rewards, Models / Networks,
+Checkpoints, Analytics, Simulation Viewer / RLViser, Evaluation, Play vs AI /
+RLBot, Experiments, Configuration, and Logs and Diagnostics.
 
-There is exactly one protocol between GUI and worker: newline-delimited JSON
-over stdin/stdout, defined in `rocket_league_ai/communication/protocol.py`.
+The GUI runs in one process and never trains in it. Training, evaluation and the
+observer each run in their own process, driven over one versioned JSON-lines
+protocol (`rocket_league_ai/communication/protocol.py`); the version field is
+part of the wire format, so a peer that receives a newer version refuses it
+instead of guessing.
 
-- GUI -> worker: `{"v":1,"type":"command","command":"start"}` or
-  `{"v":1,"type":"command","command":"stop"}`
-- worker -> GUI: `{"v":1,"type":"stats","stats":{...},"chart":{...}}`
-
-The version field is part of the wire format. A peer that receives a newer
-version refuses it with a clear error instead of guessing, so adding or renaming
-a field is a deliberate protocol bump (`PROTOCOL_VERSION`).
-
-The protocol carries `start` and `stop` only. Pause and resume are not in it, so
-the GUI does not offer those controls while a worker process is connected rather
-than showing buttons that cannot do anything.
-
-The worker reports elapsed time from a real clock, throughput as total steps
-over that elapsed time, and the remaining time from the configured iteration
-interval, so the dashboard numbers agree with each other.
-
-The worker is simulated/demo training, not real RLGym learning yet. Rewards,
-networks, checkpoints, evaluations, and resources still come from
-`rocket_league_ai/dashboard/fake_data.py`; those panels carry a `DEMO` chip, and
-so does every event row that comes from the template rather than from the live
-worker. The fake in-memory source (`FakeDashboardSource`) is still used by the
-demo flag and by tests. All other sidebar pages are honest "not implemented"
-placeholders.
-
-The integration tests run headless (`QT_QPA_PLATFORM=offscreen`) and exercise
-the full dashboard with the complete fake rewards/networks snapshot plus the
-real GUI/worker process boundary. On minimal Linux systems PyQt6 also needs the
-system EGL library (for example `sudo apt install libegl1`).
+Every page reports what it actually has: a page that cannot read something says
+so with the error, and a value that is demo data is marked `DEMO`. The
+integration tests run headless (`QT_QPA_PLATFORM=offscreen`). On minimal Linux
+systems PyQt6 also needs the system EGL library (for example
+`sudo apt install libegl1`).
 
 ## Physics viewer
 
