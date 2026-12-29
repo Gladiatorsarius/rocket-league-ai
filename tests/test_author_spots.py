@@ -1,4 +1,9 @@
-"""The files the owner writes in must exist, stay empty, and not break the app."""
+"""The files the owner changes must exist, ship working, and still be empty-able.
+
+Every one of them ships with a working default, so a fresh clone trains. These
+tests pin both halves: what ships is usable, and a file the owner empties is
+reported as not written instead of breaking the app.
+"""
 
 from __future__ import annotations
 
@@ -23,22 +28,27 @@ def test_the_three_author_files_exist_and_say_what_they_are_for() -> None:
     ):
         text = path.read_text()
         assert expected in text, f"{path} does not mention {expected}"
-        assert "yours" in text.lower(), f"{path} does not say it is the owner's file"
+        lower = text.lower()
+        assert "yours" in lower or "starting point" in lower, f"{path} does not say it is the owner's to change"
 
 
-def test_empty_networks_discover_nothing_instead_of_breaking() -> None:
-    assert discover_networks(["rocket_league_ai/ai"]) == ()
+def test_empty_networks_discover_nothing_instead_of_breaking(tmp_path) -> None:
+    """An empty file is a valid state: the app reports it rather than inventing a network."""
+    (tmp_path / "networks.py").write_text('"""Where you write the actor and critic. Yours."""\n')
+    assert discover_networks([str(tmp_path)]) == ()
 
 
-def test_empty_rewards_discover_nothing_and_training_refuses_rather_than_training_on_zero() -> None:
-    assert discover_rewards(["rocket_league_ai/rewards"]) == ()
+def test_empty_rewards_discover_nothing_and_training_refuses_rather_than_training_on_zero(tmp_path) -> None:
+    (tmp_path / "defaults.py").write_text('"""Where you write the reward components. Yours."""\n')
+    assert discover_rewards([str(tmp_path)]) == ()
     with pytest.raises(RewardRegistryError, match="no reward components are registered"):
-        build_reward_function(RewardConfig(search_paths=("rocket_league_ai/rewards",)))
+        build_reward_function(RewardConfig(search_paths=(str(tmp_path),)))
 
 
-def test_empty_ppo_parameters_mean_the_learners_own_defaults() -> None:
-    assert ppo.PPO_PARAMETERS == {}
-    assert ppo.ppo_overrides() == {}
+def test_the_shipped_ppo_values_are_ones_the_learner_accepts() -> None:
+    assert ppo.PPO_PARAMETERS, "the file ships a working set so a default run trains"
+    assert ppo.parameter_problems() == []
+    assert ppo.ppo_overrides() == ppo.PPO_PARAMETERS
 
 
 def test_a_network_written_into_a_copy_of_the_file_is_found_and_built(tmp_path) -> None:
@@ -146,7 +156,9 @@ def test_the_effective_values_are_what_a_learner_builder_is_handed() -> None:
     original = dict(ppo.PPO_PARAMETERS)
     try:
         ppo.PPO_PARAMETERS["n_epochs"] = 10
-        assert ppo.learner_parameters({"clip_range": 0.2}) == {"n_epochs": 10, "clip_range": 0.2}
+        expected = dict(ppo.PPO_PARAMETERS)
+        expected.update({"clip_range": 0.2})
+        assert ppo.learner_parameters({"clip_range": 0.2}) == expected
     finally:
         ppo.PPO_PARAMETERS.clear()
         ppo.PPO_PARAMETERS.update(original)
@@ -180,7 +192,8 @@ def test_gamma_and_lambda_reach_the_trajectory_processor_and_a_typo_is_refused()
     original = dict(ppo.TRAJECTORY_PROCESSOR_PARAMETERS)
     try:
         ppo.TRAJECTORY_PROCESSOR_PARAMETERS.update({"gamma": 0.995, "lmbda": 0.9})
-        assert ppo.trajectory_processor_overrides() == {"gamma": 0.995, "lmbda": 0.9}
+        expected = dict(ppo.TRAJECTORY_PROCESSOR_PARAMETERS)
+        assert ppo.trajectory_processor_overrides() == expected
         # config.json is more specific, so it wins a shared key.
         assert ppo.trajectory_processor_overrides({"gamma": 0.99})["gamma"] == 0.99
         assert ppo.trajectory_parameter_problems() == []

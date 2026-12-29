@@ -92,34 +92,26 @@ VALUE_GAIN = 1.0
 # scale, and until it gets there the advantages are dominated by that error.
 
 
-def _mlp(obs_dim: int, hidden: int, output_dim: int) -> nn.Sequential:
-    """Two tanh layers and a linear head, with the initialization above."""
-    body = nn.Sequential(
-        nn.Linear(obs_dim, hidden),
-        nn.Tanh(),
-        nn.Linear(hidden, hidden),
-        nn.Tanh(),
-        nn.Linear(hidden, output_dim),
-    )
-    nn.init.orthogonal_(body[0].weight, TANH_GAIN)  # type: ignore[arg-type]
-    nn.init.orthogonal_(body[2].weight, TANH_GAIN)  # type: ignore[arg-type]
-    return body
-
-
 class Actor(nn.Module):
     """172 -> 512 -> 512 -> 90: one logit per action in the lookup table."""
 
     def __init__(self, obs_dim: int, action_dim: int, hidden: int = HIDDEN) -> None:
         super().__init__()
-        self.body = _mlp(obs_dim, hidden, action_dim)
-        # Gain 0.01 on the head, 1.0 on the two tanh layers: see LOGIT_GAIN and
-        # TANH_GAIN above for what each one does.
-        nn.init.orthogonal_(self.body[4].weight, LOGIT_GAIN)  # type: ignore[arg-type]
-        if self.body[4].bias is not None:  # type: ignore[attr-defined]
-            nn.init.zeros_(self.body[4].bias)  # type: ignore[attr-defined]
+        self.hidden1 = nn.Linear(obs_dim, hidden)
+        self.hidden2 = nn.Linear(hidden, hidden)
+        self.head = nn.Linear(hidden, action_dim)
+        # TANH_GAIN on the two hidden layers, LOGIT_GAIN on the head: see above
+        # for what each one does. The bias of the head starts at zero, so the
+        # starting policy depends only on the observations and not on a random
+        # preference for one action.
+        nn.init.orthogonal_(self.hidden1.weight, TANH_GAIN)
+        nn.init.orthogonal_(self.hidden2.weight, TANH_GAIN)
+        nn.init.orthogonal_(self.head.weight, LOGIT_GAIN)
+        nn.init.zeros_(self.head.bias)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        return self.body(obs)
+        hidden = torch.tanh(self.hidden1(obs))
+        return self.head(torch.tanh(self.hidden2(hidden)))
 
 
 class Critic(nn.Module):
@@ -127,15 +119,19 @@ class Critic(nn.Module):
 
     def __init__(self, obs_dim: int, hidden: int = HIDDEN) -> None:
         super().__init__()
-        self.body = _mlp(obs_dim, hidden, 1)
-        nn.init.orthogonal_(self.body[4].weight, VALUE_GAIN)  # type: ignore[arg-type]
-        if self.body[4].bias is not None:  # type: ignore[attr-defined]
-            nn.init.zeros_(self.body[4].bias)  # type: ignore[attr-defined]
+        self.hidden1 = nn.Linear(obs_dim, hidden)
+        self.hidden2 = nn.Linear(hidden, hidden)
+        self.head = nn.Linear(hidden, 1)
+        nn.init.orthogonal_(self.hidden1.weight, TANH_GAIN)
+        nn.init.orthogonal_(self.hidden2.weight, TANH_GAIN)
+        nn.init.orthogonal_(self.head.weight, VALUE_GAIN)
+        nn.init.zeros_(self.head.bias)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        hidden = torch.tanh(self.hidden1(obs))
         # [B, 1] -> [B]: the trainer and the PPO update both want one number per
         # observation, and the library reshapes what it gets.
-        return self.body(obs).squeeze(-1)
+        return self.head(torch.tanh(self.hidden2(hidden))).squeeze(-1)
 
 
 def build_actor(obs_dim: int, action_dim: int) -> nn.Module:

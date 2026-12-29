@@ -144,7 +144,7 @@ def test_dashboard_renders_complete_fake_data(qapp, make_window):
 
     assert window.current_page_name == "Dashboard"
     assert tuple(window.nav_buttons) == PAGE_NAMES
-    assert len(window.nav_buttons) == 12
+    assert len(window.nav_buttons) == 13
 
     texts = "\n".join(visible_label_texts(dashboard))
     for expected in (

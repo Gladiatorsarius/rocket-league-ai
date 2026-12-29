@@ -102,9 +102,9 @@ def test_unknown_component_or_parameter_is_refused():
         )
 
 
-def test_empty_registry_refuses_to_train_instead_of_training_on_zero():
+def test_empty_registry_refuses_to_train_instead_of_training_on_zero(tmp_path):
     with pytest.raises(RewardRegistryError, match="no reward components are registered"):
-        build_reward_function(RewardConfig())
+        build_reward_function(RewardConfig(search_paths=(str(tmp_path),)))
 
 
 def test_all_disabled_refuses_to_train():

@@ -104,12 +104,12 @@ def test_the_environment_builder_survives_the_pickle_the_library_sends_it_throug
     assert spaces.action_dim == 90
 
 
-def test_the_reward_modules_are_only_imported_inside_the_process():
+def test_the_reward_modules_are_only_imported_inside_the_process(tmp_path):
     """Building the callable is cheap; a missing registry is reported where it is used."""
     from rocket_league_ai.environment.process import environment_builder
     from rocket_league_ai.rewards.registry import RewardRegistryError
 
-    builder = environment_builder(EnvironmentConfig(), RewardConfig())
+    builder = environment_builder(EnvironmentConfig(), RewardConfig(search_paths=(str(tmp_path),)))
 
     with pytest.raises(RewardRegistryError, match="no reward components are registered"):
         builder()
